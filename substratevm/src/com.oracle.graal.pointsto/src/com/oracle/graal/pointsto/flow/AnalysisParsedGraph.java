@@ -34,8 +34,8 @@ import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.phases.SubstrateIntrinsicGraphBuilder;
 import com.oracle.graal.pointsto.util.AnalysisError;
 import com.oracle.svm.shared.util.ClassUtil;
+import com.oracle.svm.util.GuestAccess;
 
-import jdk.graal.compiler.api.runtime.GraalJVMCICompiler;
 import jdk.graal.compiler.bytecode.Bytecode;
 import jdk.graal.compiler.bytecode.ResolvedJavaMethodBytecode;
 import jdk.graal.compiler.core.common.PermanentBailoutException;
@@ -54,9 +54,7 @@ import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.graal.compiler.printer.GraalDebugHandlersFactory;
-import jdk.graal.compiler.runtime.RuntimeProvider;
 import jdk.vm.ci.code.Architecture;
-import jdk.vm.ci.runtime.JVMCI;
 
 public final class AnalysisParsedGraph {
 
@@ -127,8 +125,7 @@ public final class AnalysisParsedGraph {
      */
     public static final Architecture HOST_ARCHITECTURE;
     static {
-        GraalJVMCICompiler compiler = (GraalJVMCICompiler) JVMCI.getRuntime().getCompiler();
-        HOST_ARCHITECTURE = compiler.getGraalRuntime().getCapability(RuntimeProvider.class).getHostBackend().getTarget().arch;
+        HOST_ARCHITECTURE = GuestAccess.get().getTarget().arch;
     }
 
     /**

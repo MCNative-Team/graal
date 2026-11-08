@@ -1834,6 +1834,9 @@ public class SubstrateOptions {
     @Option(help = "Include JNI metadata for preserved types.")//
     public static final HostedOptionKey<Boolean> PreserveIncludesJNI = new HostedOptionKey<>(true);
 
+    @Option(help = "Include the array types of preserved types up to this dimension. With runtime class loading, other array types are created at run time when they are needed.")//
+    public static final HostedOptionKey<Integer> PreserveArrayDimensions = new HostedOptionKey<>(2);
+
     @Fold
     public static boolean isForeignAPIEnabled() {
         Boolean value = ConcealedOptions.ForeignAPISupport.getValue();

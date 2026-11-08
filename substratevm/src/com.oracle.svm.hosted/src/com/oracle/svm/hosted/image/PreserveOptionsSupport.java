@@ -276,9 +276,11 @@ public class PreserveOptionsSupport extends IncludeOptionsSupport {
                     AccessCondition always, Class<?> c) {
         registerType(bb, reflection, c);
 
-        /* Register array types for each type up to dimension 2 */
-        registerType(bb, reflection, c.arrayType());
-        registerType(bb, reflection, c.arrayType().arrayType());
+        Class<?> arrayType = c;
+        for (int i = 0; i < SubstrateOptions.PreserveArrayDimensions.getValue(); i++) {
+            arrayType = arrayType.arrayType();
+            registerType(bb, reflection, arrayType);
+        }
 
         /* Register every single-interface proxy */
         // GR-62293 can't register proxies from named JDK modules.
@@ -296,8 +298,11 @@ public class PreserveOptionsSupport extends IncludeOptionsSupport {
         if (SubstrateOptions.JNI.getValue() && SubstrateOptions.PreserveIncludesJNI.getValue()) {
             final RuntimeJNIAccessSupport jni = ImageSingletons.lookup(RuntimeJNIAccessSupport.class);
             jni.register(always, true, c);
-            jni.register(always, true, c.arrayType());
-            jni.register(always, true, c.arrayType().arrayType());
+            Class<?> jniArrayType = c;
+            for (int i = 0; i < SubstrateOptions.PreserveArrayDimensions.getValue(); i++) {
+                jniArrayType = jniArrayType.arrayType();
+                jni.register(always, true, jniArrayType);
+            }
             try {
                 for (Method declaredMethod : c.getDeclaredMethods()) {
                     jni.register(always, true, declaredMethod);

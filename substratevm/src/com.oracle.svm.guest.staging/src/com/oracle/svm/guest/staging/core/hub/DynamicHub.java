@@ -2195,6 +2195,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         if (companion.nestHost != null) {
             return companion.nestHost;
         } else if (SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
+            if (isArray()) {
+                return companion.nestHost = DynamicHub.toClass(this);
+            }
             /*
              * The nest host is only ever initially null for runtime loaded dynamic hubs, since for
              * hosted Dynamic hubs, the nest host is determined during creation. Hence, we know that

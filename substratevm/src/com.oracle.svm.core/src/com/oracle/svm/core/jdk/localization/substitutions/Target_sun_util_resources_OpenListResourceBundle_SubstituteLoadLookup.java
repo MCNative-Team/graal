@@ -31,7 +31,6 @@ import com.oracle.svm.core.annotate.KeepOriginal;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.annotate.TargetElement;
-import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.jdk.localization.BundleContentSubstitutedLocalizationSupport;
 import com.oracle.svm.core.jdk.localization.substitutions.modes.SubstituteLoadLookup;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
@@ -55,7 +54,7 @@ final class Target_sun_util_resources_OpenListResourceBundle_SubstituteLoadLooku
         if (lookup != null) {
             return;
         }
-        if (RuntimeClassLoading.isSupported() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
+        if (BundleContentSubstitutedLocalizationSupport.supportsRuntimeLoadedJDKBundles() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
             /*
              * Runtime-loaded bundle classes do not have build-time LocalizationSupport entries in
              * the libjvm image. Let their original JDK implementation populate the lookup table

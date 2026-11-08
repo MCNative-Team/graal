@@ -26,6 +26,7 @@
 
 package com.oracle.graal.pointsto.standalone.meta;
 
+import java.lang.reflect.Field;
 import java.util.Objects;
 import java.util.concurrent.ForkJoinPool;
 
@@ -97,8 +98,11 @@ public class StandaloneConstantReflectionProvider implements ConstantReflectionP
         this.original = original;
         this.fieldValueAvailabilitySupport = fieldValueAvailabilitySupport;
         if (!fullyIsolated) {
-            commonPoolField = aMetaAccess.lookupJavaField(ReflectionUtil.lookupField(ForkJoinPool.class, "common"));
-            commonPoolSubstitution = originalSnippetReflection.forObject(new ForkJoinPool());
+            Field commonPool = ReflectionUtil.lookupField(true, ForkJoinPool.class, "common");
+            if (commonPool != null) {
+                commonPoolField = aMetaAccess.lookupJavaField(commonPool);
+                commonPoolSubstitution = originalSnippetReflection.forObject(new ForkJoinPool());
+            }
         }
     }
 
@@ -177,7 +181,7 @@ public class StandaloneConstantReflectionProvider implements ConstantReflectionP
             assert commonPoolSubstitution != null : "A substitution for the common pool must be provided if commonPoolField is set.";
             return commonPoolSubstitution;
         }
-        if (field.isStatic()) {
+        if (field.isStatic() && field.hasPosition()) {
             switch (fieldValueAvailabilitySupport.getStaticFieldReadPolicy(field)) {
                 case SHADOW_HEAP:
                     /*
