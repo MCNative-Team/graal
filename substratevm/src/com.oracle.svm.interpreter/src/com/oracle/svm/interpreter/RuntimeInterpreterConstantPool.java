@@ -26,6 +26,8 @@ package com.oracle.svm.interpreter;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
+import java.util.List;
+import java.util.function.Consumer;
 
 import org.graalvm.nativeimage.impl.ClassLoading;
 
@@ -46,6 +48,7 @@ import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
 import com.oracle.svm.espresso.shared.meta.SignaturePolymorphicIntrinsic;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.metadata.AccessChecks;
+import com.oracle.svm.interpreter.metadata.CremaMethodAccess;
 import com.oracle.svm.interpreter.metadata.CremaResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.InterpreterConstantPool;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedInvokeGenericJavaMethod;
@@ -55,16 +58,136 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.shared.util.VMError;
 
+import com.oracle.svm.core.meta.SubstrateObjectConstant;
+import com.oracle.svm.interpreter.metadata.Bytecodes;
+
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.JavaField;
+import jdk.vm.ci.meta.JavaMethod;
+import jdk.vm.ci.meta.JavaType;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.UnresolvedJavaField;
 import jdk.vm.ci.meta.UnresolvedJavaMethod;
 import jdk.vm.ci.meta.UnresolvedJavaType;
 
 public final class RuntimeInterpreterConstantPool extends InterpreterConstantPool {
 
+    private final BootstrapMethodsAttribute classFileBootstrapMethods;
+
+    private final Consumer<InterpreterResolvedObjectType> resolutionListener;
+
     public RuntimeInterpreterConstantPool(InterpreterResolvedObjectType holder, ParserKlass parserKlass) {
+        this(holder, parserKlass, null, null);
+    }
+
+    private RuntimeInterpreterConstantPool(InterpreterResolvedObjectType holder, ParserKlass parserKlass, BootstrapMethodsAttribute classFileBootstrapMethods,
+                    Consumer<InterpreterResolvedObjectType> resolutionListener) {
         super(holder, parserKlass.getConstantPool());
+        this.classFileBootstrapMethods = classFileBootstrapMethods;
+        this.resolutionListener = resolutionListener;
         // pre-resolve the holder class so that hidden classes can resolve themselves
         cachedEntries[parserKlass.getThisKlassIndex()] = holder;
+    }
+
+    public static RuntimeInterpreterConstantPool forClassFile(InterpreterResolvedObjectType holder, ParserKlass parserKlass, Consumer<InterpreterResolvedObjectType> resolutionListener) {
+        BootstrapMethodsAttribute bootstrapMethods = null;
+        for (var attribute : parserKlass.getAttributes()) {
+            if (attribute instanceof BootstrapMethodsAttribute bms) {
+                bootstrapMethods = bms;
+            }
+        }
+        return new RuntimeInterpreterConstantPool(holder, parserKlass, bootstrapMethods, resolutionListener);
+    }
+
+    @Override
+    public InterpreterResolvedObjectType resolvedTypeAt(InterpreterResolvedObjectType accessingKlass, int cpi, boolean allowStickyFailures) {
+        InterpreterResolvedObjectType type = super.resolvedTypeAt(accessingKlass, cpi, allowStickyFailures);
+        if (resolutionListener != null) {
+            resolutionListener.accept(type);
+        }
+        return type;
+    }
+
+    private static final ThreadLocal<Object[]> LAST_COMPILER_INDY_LINK = new ThreadLocal<>();
+
+    @Override
+    public JavaField lookupField(int cpi, ResolvedJavaMethod method, int opcode) {
+        JavaField field = super.lookupField(cpi, method, opcode);
+        if (field == null && tagAt(cpi) == ConstantPool.Tag.FIELD_REF) {
+            return new UnresolvedJavaField(lookupType(memberClassIndex(cpi), opcode), fieldName(cpi).toString(), UnresolvedJavaType.create(fieldType(cpi).toString()));
+        }
+        return field;
+    }
+
+    @Override
+    public JavaMethod lookupMethod(int cpi, int opcode) {
+        JavaMethod method = super.lookupMethod(cpi, opcode);
+        if (method == null && (tagAt(cpi) == ConstantPool.Tag.METHOD_REF || tagAt(cpi) == ConstantPool.Tag.INTERFACE_METHOD_REF)) {
+            return new UnresolvedJavaMethod(methodName(cpi).toString(), CremaMethodAccess.toJVMCI(methodSignature(cpi), SymbolsSupport.getTypes()),
+                            lookupType(memberClassIndex(cpi), opcode));
+        }
+        return method;
+    }
+
+    private static JavaMethod linkedTarget(JavaMethod method) {
+        return method instanceof InterpreterResolvedInvokeGenericJavaMethod generic ? generic.getInvoker() : method;
+    }
+
+    @Override
+    public JavaType lookupType(int cpi, int opcode) {
+        Object entry = peekCachedEntry(cpi);
+        if ((entry == null || entry instanceof StickyConstantError) && tagAt(cpi) == ConstantPool.Tag.CLASS) {
+            return UnresolvedJavaType.create(SymbolsSupport.getTypes().fromClassNameEntry(className(cpi)).toString());
+        }
+        return super.lookupType(cpi, opcode);
+    }
+
+    @Override
+    public JavaMethod lookupMethod(int cpi, int opcode, ResolvedJavaMethod caller) {
+        if (opcode == Bytecodes.INVOKEDYNAMIC) {
+            SuccessfulCallSiteLink link = linkInvokeDynamicForCompiler(cpi, caller);
+            LAST_COMPILER_INDY_LINK.set(link == null ? null : new Object[]{cpi, link});
+            return link == null ? null : link.getInvoker();
+        }
+        return linkedTarget(super.lookupMethod(cpi, opcode, caller));
+    }
+
+    @Override
+    public JavaConstant lookupAppendix(int cpi, int opcode) {
+        if (opcode == Bytecodes.INVOKEDYNAMIC) {
+            Object[] last = LAST_COMPILER_INDY_LINK.get();
+            if (last != null && (int) last[0] == cpi) {
+                Object appendix = ((SuccessfulCallSiteLink) last[1]).getUnboxedAppendix();
+                return appendix == null ? null : SubstrateObjectConstant.forObject(appendix);
+            }
+            return null;
+        }
+        if (opcode == Bytecodes.INVOKEVIRTUAL && peekCachedEntry(cpi) instanceof InterpreterResolvedInvokeGenericJavaMethod generic) {
+            return generic.getAppendix() == null ? null : SubstrateObjectConstant.forObject(generic.getAppendix());
+        }
+        return super.lookupAppendix(cpi, opcode);
+    }
+
+    private SuccessfulCallSiteLink linkInvokeDynamicForCompiler(int rawIndex, ResolvedJavaMethod caller) {
+        int indyCpi = rawIndex >>> 16;
+        int encodedBci = rawIndex & 0xFFFF;
+        if (indyCpi == 0 || encodedBci == 0 || !(caller instanceof InterpreterResolvedJavaMethod method)) {
+            return null;
+        }
+        int bci = encodedBci - 1;
+        try {
+            Object entry = resolvedAt(indyCpi, getHolder(), false);
+            if (!(entry instanceof ResolvedInvokeDynamicConstant constant)) {
+                return null;
+            }
+            CallSiteLink link = constant.getCallSiteLink(method, bci);
+            if (link == null) {
+                link = constant.getCallSiteLink(constant.link(this, getHolder().getJavaClass(), method, bci));
+            }
+            return link instanceof SuccessfulCallSiteLink successful ? successful : null;
+        } catch (LinkageError e) {
+            return null;
+        }
     }
 
     @Override
@@ -84,20 +207,23 @@ public final class RuntimeInterpreterConstantPool extends InterpreterConstantPoo
         };
     }
 
+    private BootstrapMethodsAttribute bootstrapMethods(InterpreterResolvedObjectType accessingClass) {
+        return classFileBootstrapMethods != null ? classFileBootstrapMethods : ((CremaResolvedObjectType) accessingClass).getBootstrapMethodsAttribute();
+    }
+
     private Object resolveDynamicConstant(int cpi, InterpreterResolvedObjectType accessingType) {
-        CremaResolvedObjectType cremaAccessingType = (CremaResolvedObjectType) accessingType;
-        BootstrapMethodsAttribute bms = cremaAccessingType.getBootstrapMethodsAttribute();
+        BootstrapMethodsAttribute bms = bootstrapMethods(accessingType);
         try {
             try {
                 int bootstrapMethodIndex = dynamicBootstrapMethodAttrIndex(cpi);
                 BootstrapMethodsAttribute.Entry boostrapEntry = bms.at(bootstrapMethodIndex);
-                MethodHandle bootstrapmethodMethodHandle = resolvedMethodHandleAt(boostrapEntry.getBootstrapMethodRef(), cremaAccessingType);
-                Object[] staticArguments = getStaticArguments(boostrapEntry, cremaAccessingType);
+                MethodHandle bootstrapmethodMethodHandle = resolvedMethodHandleAt(boostrapEntry.getBootstrapMethodRef(), accessingType);
+                Object[] staticArguments = getStaticArguments(boostrapEntry, accessingType);
                 Symbol<Name> nameSymbol = dynamicName(cpi);
                 Symbol<Type> typeSymbol = dynamicType(cpi);
-                Class<?> type = resolveSymbolAndAccessCheck(typeSymbol, cremaAccessingType).getJavaClass();
+                Class<?> type = resolveSymbolAndAccessCheck(typeSymbol, accessingType).getJavaClass();
                 Object result = Target_java_lang_invoke_MethodHandleNatives.linkDynamicConstant(
-                                cremaAccessingType.getJavaClass(),
+                                accessingType.getJavaClass(),
                                 bootstrapmethodMethodHandle,
                                 nameSymbol.toString(),
                                 type,
@@ -133,8 +259,65 @@ public final class RuntimeInterpreterConstantPool extends InterpreterConstantPoo
         }
     }
 
+    @Override
+    public jdk.vm.ci.meta.ConstantPool.BootstrapMethodInvocation lookupBootstrapMethodInvocation(int index, int opcode, boolean resolve) {
+        if (opcode != Bytecodes.INVOKEDYNAMIC) {
+            return null;
+        }
+        int cpi = index >>> 16;
+        if (cpi == 0 || tagAt(cpi) != ConstantPool.Tag.INVOKEDYNAMIC) {
+            return null;
+        }
+        InterpreterResolvedObjectType accessingClass = getHolder();
+        BootstrapMethodsAttribute.Entry entry = bootstrapMethods(accessingClass).at(invokeDynamicBootstrapMethodAttrIndex(cpi));
+        int memberIndex = methodHandleMemberIndex(entry.getBootstrapMethodRef());
+        ConstantPool.Tag memberTag = tagAt(memberIndex);
+        ResolvedJavaMethod bootstrapMethod = memberTag == ConstantPool.Tag.METHOD_REF || memberTag == ConstantPool.Tag.INTERFACE_METHOD_REF ? resolvedMethodAt(accessingClass, memberIndex) : null;
+        MethodType type = signatureToMethodType(SymbolsSupport.getSignatures().parsed(invokeDynamicSignature(cpi)), accessingClass);
+        List<JavaConstant> staticArguments = new java.util.ArrayList<>(entry.numBootstrapArguments());
+        for (int i = 0; i < entry.numBootstrapArguments(); i++) {
+            char argIndex = entry.argAt(i);
+            if (tagAt(argIndex) == ConstantPool.Tag.DYNAMIC) {
+                staticArguments.add(JavaConstant.forInt(argIndex));
+            } else {
+                Object arg = switch (tagAt(argIndex)) {
+                    case METHODHANDLE -> resolvedMethodHandleAt(argIndex, accessingClass);
+                    case METHODTYPE -> resolvedMethodTypeAt(argIndex, accessingClass);
+                    case CLASS -> resolvedTypeAt(accessingClass, argIndex).getJavaClass();
+                    case STRING -> resolveStringAt(argIndex);
+                    case INTEGER -> intAt(argIndex);
+                    case LONG -> longAt(argIndex);
+                    case DOUBLE -> doubleAt(argIndex);
+                    case FLOAT -> floatAt(argIndex);
+                    default -> throw VMError.unimplemented("Unimplemented bootstrap argument " + tagAt(argIndex));
+                };
+                staticArguments.add(SubstrateObjectConstant.forObject(arg));
+            }
+        }
+        return new IndyBootstrapMethodInvocation(bootstrapMethod, entry.getBootstrapMethodRef(), invokeDynamicName(cpi).toString(), SubstrateObjectConstant.forObject(type),
+                        List.copyOf(staticArguments));
+    }
+
+    private record IndyBootstrapMethodInvocation(ResolvedJavaMethod getMethod, int getMethodHandleIndex, String getName, JavaConstant getType, List<JavaConstant> getStaticArguments)
+                    implements jdk.vm.ci.meta.ConstantPool.BootstrapMethodInvocation {
+        @Override
+        public boolean isInvokeDynamic() {
+            return true;
+        }
+
+        @Override
+        public void resolve() {
+            throw VMError.intentionallyUnimplemented();
+        }
+
+        @Override
+        public JavaConstant lookup() {
+            return null;
+        }
+    }
+
     private Object resolveInvokeDynamic(int cpi, InterpreterResolvedObjectType accessingClass) {
-        BootstrapMethodsAttribute bms = ((CremaResolvedObjectType) accessingClass).getBootstrapMethodsAttribute();
+        BootstrapMethodsAttribute bms = bootstrapMethods(accessingClass);
         int bootstrapMethodAttrIndex = this.invokeDynamicBootstrapMethodAttrIndex(cpi);
         BootstrapMethodsAttribute.Entry bsEntry = bms.at(bootstrapMethodAttrIndex);
 

@@ -296,6 +296,13 @@ public final class GuestAccess implements VMAccess {
 
         @Override
         protected ResolvedJavaMethod lookupMethod(ResolvedJavaType type, String name, Class<?>... parameterTypes) {
+            if (ImageInfo.inImageRuntimeCode()) {
+                try {
+                    return JVMCIReflectionUtil.getUniqueDeclaredMethod(getProviders().getMetaAccess(), type, name, parameterTypes);
+                } catch (LinkageError e) {
+                    return null;
+                }
+            }
             var method = JVMCIReflectionUtil.getUniqueDeclaredMethod(getProviders().getMetaAccess(), type, name, parameterTypes);
             if (method == null) {
                 throw new GraalError("Unable to find type for class " + type.toClassName());
@@ -700,6 +707,11 @@ public final class GuestAccess implements VMAccess {
      */
     public String asHostString(JavaConstant val) {
         return asHostObject(String.class, val);
+    }
+
+    public JavaConstant getAppClassLoader() {
+        JavaConstant loader = delegate.getAppClassLoader();
+        return loader != null ? loader : invokeStatic(elements.java_lang_ClassLoader_getSystemClassLoader);
     }
 
     public JavaConstant invokeStatic(ResolvedJavaMethod method, JavaConstant... args) {

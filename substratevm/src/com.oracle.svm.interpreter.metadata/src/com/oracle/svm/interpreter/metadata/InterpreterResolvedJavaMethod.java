@@ -173,8 +173,8 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
     // These are the bytecodes executed by the interpreter e.g. can be patched with BREAKPOINT.
     private byte[] interpretedCode;
     private final Symbol<Name> name;
-    private final int maxLocals;
-    private final int maxStackSize;
+    private int maxLocals;
+    private int maxStackSize;
     /**
      * Contains standard modifiers in the low 16 bits, and non-standard flags in the upper 16 bits.
      *
@@ -182,7 +182,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
      * @see #getExecutionKind()
      * @see Constants
      */
-    private final int flags;
+    private int flags;
 
     @Platforms(Platform.HOSTED_ONLY.class) //
     private AnalysisMethod originalMethod;
@@ -655,6 +655,21 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
         return getCode()[bci] & 0xFF;
     }
 
+    public final void installClassFileModifiers(int modifiers) {
+        this.flags = (flags & ~JVM_RECOGNIZED_METHOD_MODIFIERS) | (modifiers & JVM_RECOGNIZED_METHOD_MODIFIERS);
+    }
+
+    public final synchronized void installClassFileCode(byte[] code, int newMaxLocals, int newMaxStackSize, LineNumberTable newLineNumberTable, ExceptionHandler[] newExceptionHandlers,
+                    LocalVariableTable newLocalVariableTable) {
+        this.maxLocals = newMaxLocals;
+        this.maxStackSize = newMaxStackSize;
+        this.lineNumberTable = newLineNumberTable;
+        this.exceptionHandlers = newExceptionHandlers;
+        this.localVariableTable = newLocalVariableTable;
+        this.originalCode = null;
+        this.interpretedCode = code;
+    }
+
     @Override
     public final byte[] getCode() {
         if (interpretedCode == null) {
@@ -785,8 +800,18 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
     }
 
     @Override
+    public Parameter[] getParameters() {
+        int count = getSignature().getParameterCount(false);
+        Parameter[] result = new Parameter[count];
+        for (int i = 0; i < count; i++) {
+            result[i] = new Parameter("arg" + i, 0, this, i);
+        }
+        return result;
+    }
+
+    @Override
     public final boolean isDeclared() {
-        throw VMError.intentionallyUnimplemented();
+        return !isConstructor() && !isClassInitializer();
     }
 
     @Override
@@ -802,13 +827,21 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
     @Override
     public ExceptionHandler[] getExceptionHandlers() {
         ExceptionHandler[] result = exceptionHandlers;
-        VMError.guarantee(result != null);
+        if (result == null && getCode() == null) {
+            return NO_EXCEPTION_HANDLERS;
+        }
+        if (result == null) {
+            throw VMError.shouldNotReachHere("No exception handlers for bytecode of " + this);
+        }
         return result;
     }
 
+    private static final ExceptionHandler[] NO_EXCEPTION_HANDLERS = new ExceptionHandler[0];
+
     @Override
     public final InterpreterConstantPool getConstantPool() {
-        return declaringClass.getConstantPool();
+        InterpreterConstantPool pool = declaringClass.getConstantPool();
+        return pool != null ? pool : declaringClass.loadMissingConstantPool();
     }
 
     @Override
@@ -1136,7 +1169,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
 
     @Override
     public final boolean canBeInlined() {
-        throw VMError.intentionallyUnimplemented();
+        return hasBytecodes() && !hasNeverInlineDirective();
     }
 
     @Override
@@ -1156,32 +1189,35 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
 
     @Override
     public final boolean isInVirtualMethodTable(ResolvedJavaType resolved) {
-        throw VMError.intentionallyUnimplemented();
+        if (isStatic() || isPrivate() || isConstructor() || isClassInitializer() || resolved.isInterface()) {
+            return false;
+        }
+        return !isFinal() && !getDeclaringClass().isFinalFlagSet();
     }
 
     @Override
     public final SpeculationLog getSpeculationLog() {
-        throw VMError.intentionallyUnimplemented();
+        return null;
     }
 
     @Override
     public AnnotationsInfo getParameterAnnotationInfo() {
-        throw VMError.intentionallyUnimplemented();
+        return annotationsInfo(AnnotationsKind.PARAMETER);
     }
 
     @Override
     public AnnotationsInfo getAnnotationDefaultInfo() {
-        throw VMError.intentionallyUnimplemented();
+        return annotationsInfo(AnnotationsKind.DEFAULT);
     }
 
     @Override
     public final boolean isSynthetic() {
-        throw VMError.intentionallyUnimplemented();
+        return (flags & 0x1000) != 0;
     }
 
     @Override
     public final boolean isVarArgs() {
-        throw VMError.intentionallyUnimplemented();
+        return (flags & 0x0080) != 0;
     }
 
     @Override
@@ -1191,7 +1227,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
 
     @Override
     public final boolean isDefault() {
-        throw VMError.intentionallyUnimplemented();
+        return getDeclaringClass().isInterface() && (getModifiers() & (java.lang.reflect.Modifier.ABSTRACT | java.lang.reflect.Modifier.PUBLIC | java.lang.reflect.Modifier.STATIC)) == java.lang.reflect.Modifier.PUBLIC;
     }
 
     /// Creates a source location for runtime, hosted, and opaque metadata.
@@ -1223,7 +1259,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
 
     @Override
     public final ProfilingInfo getProfilingInfo(boolean includeNormal, boolean includeOSR) {
-        throw VMError.intentionallyUnimplemented();
+        return jdk.vm.ci.meta.DefaultProfilingInfo.get(jdk.vm.ci.meta.TriState.UNKNOWN);
     }
 
     @Override

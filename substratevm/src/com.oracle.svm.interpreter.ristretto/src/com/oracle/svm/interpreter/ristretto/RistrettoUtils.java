@@ -1138,17 +1138,9 @@ public class RistrettoUtils {
 
     public static RistrettoField toRFieldOrNull(SubstrateField substrateField) {
         InterpreterResolvedJavaType iType = (InterpreterResolvedJavaType) DynamicHubUtils.getInterpreterType(substrateField.getDeclaringClass().getHub());
-        if (substrateField.isStatic()) {
-            for (var iField : iType.getStaticFields()) {
-                if (iField.getName().equals(substrateField.getName())) {
-                    return RistrettoField.getOrCreate((InterpreterResolvedJavaField) iField, substrateField);
-                }
-            }
-        } else {
-            for (var iField : iType.getInstanceFields(false)) {
-                if (iField.getName().equals(substrateField.getName())) {
-                    return RistrettoField.getOrCreate((InterpreterResolvedJavaField) iField, substrateField);
-                }
+        for (InterpreterResolvedJavaField iField : ((InterpreterResolvedObjectType) iType).getDeclaredFields()) {
+            if (iField.isStatic() == substrateField.isStatic() && iField.getName().equals(substrateField.getName())) {
+                return RistrettoField.getOrCreate(iField, substrateField);
             }
         }
         return null;

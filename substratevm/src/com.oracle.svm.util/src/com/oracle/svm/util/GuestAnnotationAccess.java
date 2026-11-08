@@ -234,10 +234,25 @@ public final class GuestAnnotationAccess {
             if (element instanceof RuntimeAnnotated ra) {
                 return ra.getAnnotation(annotationType);
             }
+            if (imageReflectionElementMapper != null) {
+                AnnotatedElement reflectionElement = toReflectionElementInImage(element);
+                return reflectionElement == null ? null : reflectionElement.getAnnotation(annotationType);
+            }
             throw new IllegalArgumentException("Cannot cast " + element.getClass() + " to " + RuntimeAnnotated.class.getName() + ": " + element);
         }
         return getHostedAnnotation(element, annotationType);
         // Checkstyle: disallow direct annotation access
+    }
+
+    private static volatile Function<Annotated, AnnotatedElement> imageReflectionElementMapper;
+
+    public static void setImageReflectionElementMapper(Function<Annotated, AnnotatedElement> mapper) {
+        imageReflectionElementMapper = mapper;
+    }
+
+    private static AnnotatedElement toReflectionElementInImage(Annotated element) {
+        Function<Annotated, AnnotatedElement> mapper = imageReflectionElementMapper;
+        return mapper == null ? null : mapper.apply(element);
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)

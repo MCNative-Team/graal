@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 import org.graalvm.collections.EconomicSet;
 
 import com.oracle.graal.pointsto.BigBang;
+import com.oracle.graal.pointsto.infrastructure.NativeHostSupport;
 import com.oracle.graal.pointsto.meta.AnalysisField;
 import com.oracle.graal.pointsto.phases.NoClassInitializationPlugin;
 import com.oracle.svm.core.ParsingReason;
@@ -1116,6 +1117,7 @@ public class AutomaticUnsafeTransformationSupport {
                 return InlineInfo.DO_NOT_INLINE_WITH_EXCEPTION;
             }
 
+            NativeHostSupport.typeUsed(original.getDeclaringClass());
             if (original.getCode() != null && original.getCodeSize() < maxCodeSize && builder.getDepth() <= maxDepth) {
                 return createStandardInlineInfo(original);
             }

@@ -1198,6 +1198,8 @@ public class NativeImageGenerator {
                     imageLayerLoader.loadLayerAnalysis();
                 }
 
+                GuestImageGeneratorSupport.installDependencyBridge();
+                GuestImageGeneratorSupport.initializeWordImplementation(originalMetaAccess);
                 AnalysisMetaAccess aMetaAccess = new SVMAnalysisMetaAccess(aUniverse, originalMetaAccess);
                 if (imageLayerLoader != null) {
                     imageLayerLoader.setMetaAccess(aMetaAccess);

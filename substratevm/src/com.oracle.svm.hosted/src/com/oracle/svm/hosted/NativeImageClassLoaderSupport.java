@@ -337,7 +337,7 @@ public final class NativeImageClassLoaderSupport {
     JavaConstant getGuestClassLoader() {
         GuestAccess guestAccess = GuestAccess.get();
         if (guestAccess.isFullyIsolated()) {
-            return guestAccess.invokeStatic(guestAccess.elements.java_lang_ClassLoader_getSystemClassLoader);
+            return guestAccess.getAppClassLoader();
         }
         return guestAccess.getSnippetReflection().forObject(getClassLoader());
     }

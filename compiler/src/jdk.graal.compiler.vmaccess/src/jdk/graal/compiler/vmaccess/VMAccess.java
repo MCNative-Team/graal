@@ -265,6 +265,10 @@ public interface VMAccess {
      */
     ResolvedJavaType lookupAppClassLoaderType(String name);
 
+    default JavaConstant getAppClassLoader() {
+        return null;
+    }
+
     /**
      * Lookup a type by name in the {@linkplain ClassLoader#getPlatformClassLoader() platform} class
      * loader. This performs the usual class loader delegation and behaves as if the following was

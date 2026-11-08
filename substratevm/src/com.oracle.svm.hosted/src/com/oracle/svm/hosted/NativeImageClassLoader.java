@@ -52,6 +52,7 @@ import java.util.jar.Attributes;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
+import com.oracle.graal.pointsto.infrastructure.NativeHostSupport;
 import com.oracle.svm.core.util.UserError;
 
 import jdk.internal.access.SharedSecrets;
@@ -606,6 +607,9 @@ final class NativeImageClassLoader extends SecureClassLoader {
             if (c == null) {
                 try {
                     c = parent.loadClass(cn);
+                    if (NativeHostSupport.isHidden(c)) {
+                        c = null;
+                    }
                 } catch (ClassNotFoundException ignore) {
                     /* Ignore. */
                 }
@@ -627,6 +631,9 @@ final class NativeImageClassLoader extends SecureClassLoader {
                             loader = parent;
                         }
                         c = loader.loadClass(cn);
+                        if (NativeHostSupport.isHidden(c)) {
+                            throw new ClassNotFoundException(cn);
+                        }
                     }
                 }
             }

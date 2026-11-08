@@ -140,8 +140,15 @@ final class HostVMAccessClassLoader extends SecureClassLoader {
      * See {@code jdk.internal.loader.Loader#Loader} and
      * {@code java.net.URLClassLoader#URLClassLoader}.
      */
+    private final boolean isolated;
+
     HostVMAccessClassLoader(List<Path> classpath, Configuration configuration, ClassLoader parent) {
+        this(classpath, configuration, parent, false);
+    }
+
+    HostVMAccessClassLoader(List<Path> classpath, Configuration configuration, ClassLoader parent, boolean isolated) {
         super(parent);
+        this.isolated = isolated;
 
         Objects.requireNonNull(parent);
         this.parent = parent;
@@ -609,6 +616,11 @@ final class HostVMAccessClassLoader extends SecureClassLoader {
     protected Class<?> loadClass(String cn, boolean resolve) throws ClassNotFoundException {
         synchronized (getClassLoadingLock(cn)) {
             Class<?> c = findLoadedClass(cn);
+
+            if (c == null && isolated) {
+                LoadedModule loadedModule = findLoadedModule(cn);
+                c = loadedModule != null ? findClassInModuleOrNull(loadedModule, cn) : findClassViaClassPath(cn);
+            }
 
             if (c == null) {
                 try {
