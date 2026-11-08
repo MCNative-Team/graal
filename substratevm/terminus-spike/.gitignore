@@ -1,0 +1,6 @@
+analyzer
+*.so
+*.log
+*.out
+classes/
+targets/*/classes/

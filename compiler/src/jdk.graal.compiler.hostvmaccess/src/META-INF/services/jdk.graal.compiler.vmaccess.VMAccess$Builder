@@ -1,1 +1,2 @@
 jdk.graal.compiler.hostvmaccess.HostVMAccessBuilder
+jdk.graal.compiler.hostvmaccess.IsolatedHostVMAccessBuilder

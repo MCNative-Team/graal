@@ -44,7 +44,6 @@ import com.oracle.graal.pointsto.flow.context.bytecode.BytecodeSensitiveAnalysis
 import com.oracle.graal.pointsto.heap.HeapSnapshotVerifier;
 import com.oracle.graal.pointsto.heap.HostedValuesProvider;
 import com.oracle.graal.pointsto.heap.ImageHeap;
-import com.oracle.graal.pointsto.infrastructure.SubstitutionProcessor;
 import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
 import com.oracle.graal.pointsto.meta.AnalysisMetaAccessExtensionProvider;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
@@ -176,7 +175,7 @@ public final class PointsToAnalyzer {
 
         JavaKind wordKind = originalProviders.getWordTypes().getWordKind();
         AnalysisUniverse aUniverse = new AnalysisUniverse(standaloneHost, wordKind,
-                        analysisPolicy, SubstitutionProcessor.IDENTITY, originalMetaAccess, new PointsToAnalysisFactory());
+                        analysisPolicy, StandaloneHost.getSubstitutionProcessor(), originalMetaAccess, new PointsToAnalysisFactory());
         AnalysisMetaAccess aMetaAccess = new StandaloneAnalysisMetaAccess(aUniverse, originalMetaAccess);
         WordTypes aWordTypes = new WordTypes(aMetaAccess, wordKind);
         StandaloneSnippetReflectionProvider snippetReflection = new StandaloneSnippetReflectionProvider(null, originalSnippetReflection, aWordTypes);

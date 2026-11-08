@@ -56,10 +56,25 @@ import jdk.graal.compiler.api.replacements.Fold;
 import jdk.graal.compiler.options.Option;
 import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionStability;
+import jdk.graal.compiler.options.OptionType;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.serviceprovider.GraalServices;
 
 public class NativeImageOptions {
+
+    @Option(help = "Comma-separated list of package prefixes whose @Platforms(HOSTED_ONLY) elements may be included in the image. " +
+                    "Only for building an image of image-building code itself, e.g., a native-image-compiled analysis.", type = OptionType.Expert)//
+    public static final HostedOptionKey<AccumulatingLocatableMultiOptionValue.Strings> SelfHostedBuilderPackages = new HostedOptionKey<>(
+                    AccumulatingLocatableMultiOptionValue.Strings.buildWithCommaDelimiter());
+
+    public static boolean isInSelfHostedBuilderPackage(String className) {
+        for (String prefix : SelfHostedBuilderPackages.getValue().values()) {
+            if (className.startsWith(prefix + ".")) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     @Option(help = "Comma separated list of CPU features that will be enabled while building the " +
                     "target executable, irrespective of whether they are supported by the hosted " +

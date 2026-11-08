@@ -33,6 +33,7 @@ import com.oracle.svm.graal.meta.SubstrateType;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
+import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.ristretto.RistrettoUtils;
 
 import jdk.graal.compiler.debug.Assertions;
@@ -92,12 +93,12 @@ public final class RistrettoType extends SubstrateType {
 
     @Override
     public ResolvedJavaField[] getStaticFields() {
-        return RistrettoUtils.toRFields(interpreterType.getStaticFields());
+        return RistrettoUtils.toRFields(interpreterType instanceof InterpreterResolvedObjectType o ? o.getAllStaticFields() : interpreterType.getStaticFields());
     }
 
     @Override
     public SubstrateField[] getInstanceFields(boolean includeSuperclasses) {
-        return RistrettoUtils.toRFields(interpreterType.getInstanceFields(includeSuperclasses));
+        return RistrettoUtils.toRFields(interpreterType instanceof InterpreterResolvedObjectType o ? o.getAllInstanceFields(includeSuperclasses) : interpreterType.getInstanceFields(includeSuperclasses));
     }
 
     @Override

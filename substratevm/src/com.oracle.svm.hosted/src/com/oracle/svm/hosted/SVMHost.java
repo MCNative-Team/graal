@@ -597,6 +597,12 @@ public class SVMHost extends HostVM {
         return Optional.of((AnalysisMethod) linkage.getMethod());
     }
 
+    private void setCanUnsafeAllocate(AnalysisType type) {
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaMethod setter = access.lookupMethod(access.lookupType(DynamicHub.class), "setCanUnsafeAllocate");
+        access.invoke(setter, dynamicHubConstant(type));
+    }
+
     public DynamicHub dynamicHub(Class<?> type) {
         return dynamicHub(providers.getMetaAccess().lookupJavaType(type));
     }
@@ -1100,7 +1106,30 @@ public class SVMHost extends HostVM {
 
     @Override
     public boolean platformSupported(Annotated element) {
-        return loader.isPlatformSupported(element, platform) == ImageClassLoader.PlatformSupportResult.YES;
+        ImageClassLoader.PlatformSupportResult result = loader.isPlatformSupported(element, platform);
+        if (result == ImageClassLoader.PlatformSupportResult.HOSTED && isInSelfHostedBuilderPackage(element)) {
+            return true;
+        }
+        return result == ImageClassLoader.PlatformSupportResult.YES;
+    }
+
+    private static boolean isInSelfHostedBuilderPackage(Annotated element) {
+        if (NativeImageOptions.SelfHostedBuilderPackages.getValue().values().isEmpty()) {
+            return false;
+        }
+        ResolvedJavaType type = switch (element) {
+            case ResolvedJavaType t -> t;
+            case ResolvedJavaMethod m -> m.getDeclaringClass();
+            case ResolvedJavaField f -> f.getDeclaringClass();
+            default -> null;
+        };
+        if (type == null) {
+            return false;
+        }
+        while (type.isArray()) {
+            type = type.getComponentType();
+        }
+        return NativeImageOptions.isInSelfHostedBuilderPackage(type.toJavaName());
     }
 
     /**

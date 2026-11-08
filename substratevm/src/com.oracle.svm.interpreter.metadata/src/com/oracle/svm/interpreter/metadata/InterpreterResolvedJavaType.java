@@ -36,6 +36,7 @@ import org.graalvm.word.WordBase;
 import com.oracle.svm.core.SubstrateMetadata;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.hub.DynamicHubUtils;
+import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider;
 import com.oracle.svm.core.hub.registry.SymbolsSupport;
@@ -43,6 +44,7 @@ import com.oracle.svm.espresso.classfile.descriptors.Name;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
+import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.vm.ci.meta.Assumptions;
@@ -59,6 +61,9 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
     public static final InterpreterResolvedJavaType[] EMPTY_ARRAY = new InterpreterResolvedJavaType[0];
 
     private final Symbol<Type> type;
+
+    private String name;
+
     /**
      * The corresponding class for this type.
      * <p>
@@ -124,7 +129,15 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final String getName() {
-        return type.toString();
+        if (SubstrateUtil.HOSTED) {
+            return type.toString();
+        }
+        String result = name;
+        if (result == null) {
+            result = type.toString();
+            name = result;
+        }
+        return result;
     }
 
     // This is only here for performance, otherwise the clazzConstant must be unwrapped every time.
@@ -183,7 +196,7 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final int hashCode() {
-        return getName().hashCode();
+        return type.hashCode();
     }
 
     @Override
@@ -304,31 +317,39 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
         return ResolvedJavaType.super.isConcrete();
     }
 
-    // region Unimplemented methods
-
     @Override
     public final boolean hasFinalizer() {
-        throw VMError.intentionallyUnimplemented();
+        for (ResolvedJavaType cur = this; cur != null && !cur.isJavaLangObject(); cur = cur.getSuperclass()) {
+            if (cur.getName().equals("Ljava/lang/Enum;")) {
+                continue;
+            }
+            for (ResolvedJavaMethod method : cur.getDeclaredMethods(false)) {
+                if (!method.isStatic() && method.getName().equals("finalize") && method.getSignature().getParameterCount(false) == 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override
     public final Assumptions.AssumptionResult<Boolean> hasFinalizableSubclass() {
-        throw VMError.intentionallyUnimplemented();
+        return new Assumptions.AssumptionResult<>(true);
     }
 
     @Override
     public final boolean isInstanceClass() {
-        throw VMError.intentionallyUnimplemented();
+        return !isArray() && !isInterface() && !isPrimitive();
     }
 
     @Override
     public final boolean isEnum() {
-        throw VMError.intentionallyUnimplemented();
+        return getJavaClass().isEnum();
     }
 
     @Override
     public final boolean isRecord() {
-        throw VMError.intentionallyUnimplemented();
+        return getJavaClass().isRecord();
     }
 
     @Override
@@ -338,7 +359,7 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final void initialize() {
-        throw VMError.intentionallyUnimplemented();
+        DynamicHub.fromClass(getJavaClass()).ensureInitialized();
     }
 
     @Override
@@ -356,7 +377,11 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final boolean isInstance(JavaConstant obj) {
-        throw VMError.intentionallyUnimplemented();
+        if (obj.isNull() || obj.getJavaKind() != jdk.vm.ci.meta.JavaKind.Object) {
+            return false;
+        }
+        Object value = obj instanceof ReferenceConstant<?> reference ? reference.getReferent() : com.oracle.svm.core.meta.SubstrateObjectConstant.asObject(obj);
+        return getJavaClass().isInstance(value);
     }
 
     @Override
@@ -364,7 +389,27 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final ResolvedJavaType findLeastCommonAncestor(ResolvedJavaType otherType) {
-        throw VMError.intentionallyUnimplemented();
+        if (otherType.isPrimitive() || isPrimitive()) {
+            return null;
+        }
+        if (otherType.isAssignableFrom(this)) {
+            return otherType;
+        }
+        if (isAssignableFrom(otherType)) {
+            return this;
+        }
+        if (isArray() && otherType.isArray() && !getComponentType().isPrimitive() && !otherType.getComponentType().isPrimitive()) {
+            return getComponentType().findLeastCommonAncestor(otherType.getComponentType()).getArrayClass();
+        }
+        if (isInterface() || otherType.isInterface() || isArray() || otherType.isArray()) {
+            return fromClass(Object.class);
+        }
+        for (ResolvedJavaType cur = getSuperclass(); cur != null; cur = cur.getSuperclass()) {
+            if (cur.isAssignableFrom(otherType)) {
+                return cur;
+            }
+        }
+        return fromClass(Object.class);
     }
 
     @Override
@@ -372,15 +417,72 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final ResolvedJavaType resolve(ResolvedJavaType accessingClass) {
-        throw VMError.intentionallyUnimplemented();
+        return this;
     }
 
     @Override
     public final ResolvedJavaMethod resolveMethod(ResolvedJavaMethod method, ResolvedJavaType callerType) {
         if (method instanceof InterpreterResolvedJavaMethod interpreterMethod) {
-            return resolveMethod(interpreterMethod);
+            InterpreterResolvedJavaMethod result = resolveMethod(interpreterMethod);
+            if ((result == null || !isDeclared(result)) && clazz != null) {
+                result = resolveMethodInHierarchy(interpreterMethod);
+            }
+            return result;
         }
         return null;
+    }
+
+    private static boolean isDeclared(InterpreterResolvedJavaMethod method) {
+        if (method.getDeclaringClass() instanceof InterpreterResolvedObjectType holder) {
+            for (InterpreterResolvedJavaMethod declared : holder.getAllDeclaredMethods()) {
+                if (declared == method) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private InterpreterResolvedJavaMethod resolveMethodInHierarchy(InterpreterResolvedJavaMethod method) {
+        if (isInterface() || isPrimitive() || method.isStatic() || method.isConstructor() || method.isClassInitializer() || !method.getDeclaringClass().isAssignableFrom(this)) {
+            return null;
+        }
+        String name = method.getName();
+        String descriptor = method.getSignature().toMethodDescriptor();
+        ResolvedJavaType start = isArray() ? fromClass(Object.class) : this;
+        for (ResolvedJavaType cur = start; cur != null; cur = cur.getSuperclass()) {
+            for (ResolvedJavaMethod candidate : cur.getDeclaredMethods(false)) {
+                if (!candidate.isStatic() && candidate.getName().equals(name) && candidate.getSignature().toMethodDescriptor().equals(descriptor) &&
+                                (!candidate.isPrivate() || cur.equals(method.getDeclaringClass()))) {
+                    return (InterpreterResolvedJavaMethod) candidate;
+                }
+            }
+        }
+        java.util.ArrayDeque<ResolvedJavaType> worklist = new java.util.ArrayDeque<>();
+        java.util.Set<ResolvedJavaType> seen = new java.util.HashSet<>();
+        for (ResolvedJavaType cur = start; cur != null; cur = cur.getSuperclass()) {
+            worklist.addAll(List.of(cur.getInterfaces()));
+        }
+        InterpreterResolvedJavaMethod abstractMatch = null;
+        while (!worklist.isEmpty()) {
+            ResolvedJavaType itf = worklist.poll();
+            if (!seen.add(itf)) {
+                continue;
+            }
+            for (ResolvedJavaMethod candidate : itf.getDeclaredMethods(false)) {
+                if (!candidate.isStatic() && !candidate.isPrivate() && candidate.getName().equals(name) && candidate.getSignature().toMethodDescriptor().equals(descriptor)) {
+                    if (!candidate.isAbstract()) {
+                        return (InterpreterResolvedJavaMethod) candidate;
+                    }
+                    if (abstractMatch == null) {
+                        abstractMatch = (InterpreterResolvedJavaMethod) candidate;
+                    }
+                }
+            }
+            worklist.addAll(List.of(itf.getInterfaces()));
+        }
+        return abstractMatch;
     }
 
     @Override
@@ -388,7 +490,12 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public ResolvedJavaType lookupType(UnresolvedJavaType unresolvedJavaType, boolean resolve) {
-        throw VMError.intentionallyUnimplemented();
+        try {
+            Class<?> resolved = resolve ? CremaSupport.singleton().resolveOrThrow(unresolvedJavaType, this) : CremaSupport.singleton().resolveOrNull(unresolvedJavaType, this);
+            return resolved == null ? null : fromClass(resolved);
+        } catch (LinkageError e) {
+            return null;
+        }
     }
 
     @Override
@@ -399,22 +506,28 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final boolean isLocal() {
-        throw VMError.intentionallyUnimplemented();
+        return getJavaClass().isLocalClass();
     }
 
     @Override
     public final boolean isMember() {
-        throw VMError.intentionallyUnimplemented();
+        return getJavaClass().isMemberClass();
     }
 
     @Override
     public final ResolvedJavaType getEnclosingType() {
-        throw VMError.intentionallyUnimplemented();
+        Class<?> enclosing = getJavaClass().getEnclosingClass();
+        return enclosing == null ? null : fromClass(enclosing);
     }
 
     @Override
     public ResolvedJavaMethod getEnclosingMethod() {
-        throw VMError.intentionallyUnimplemented();
+        Class<?> c = getJavaClass();
+        java.lang.reflect.Executable enclosing = c.getEnclosingMethod();
+        if (enclosing == null) {
+            enclosing = c.getEnclosingConstructor();
+        }
+        return enclosing == null ? null : CremaMethodAccess.toJVMCI(enclosing);
     }
 
     @Override
@@ -429,25 +542,35 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public List<ResolvedJavaMethod> getAllMethods(boolean forceLink) {
-        throw VMError.intentionallyUnimplemented();
+        List<ResolvedJavaMethod> result = new java.util.ArrayList<>(List.of(getDeclaredMethods(forceLink)));
+        result.addAll(List.of(getDeclaredConstructors(forceLink)));
+        ResolvedJavaMethod clinit = getClassInitializer();
+        if (clinit != null) {
+            result.add(clinit);
+        }
+        return result;
     }
 
     @Override
     public ResolvedJavaMethod getClassInitializer() {
-        // We currently do not expect this to be called for any other type than
-        // CremaResolvedObjectType.
-        throw VMError.intentionallyUnimplemented();
+        return null;
     }
 
     @Override
     public final boolean isCloneableWithAllocation() {
-        throw VMError.intentionallyUnimplemented();
+        return (isArray() || isInstanceClass()) && Cloneable.class.isAssignableFrom(getJavaClass());
     }
 
     @Override
     public ResolvedJavaType[] getDeclaredTypes() {
-        throw VMError.intentionallyUnimplemented();
+        Class<?>[] declared = getJavaClass().getDeclaredClasses();
+        List<ResolvedJavaType> result = new java.util.ArrayList<>(declared.length);
+        for (Class<?> c : declared) {
+            if (c.isMemberClass()) {
+                result.add(fromClass(c));
+            }
+        }
+        return result.toArray(new ResolvedJavaType[0]);
     }
 
-    // endregion Unimplemented methods
 }

@@ -1736,10 +1736,11 @@ public class NativeImage {
 
         String selectEspressoGuest = "-D" + GuestAccess.NAME_PROPERTY + "=espresso";
         boolean useEspressoGuest = javaArgs.contains(selectEspressoGuest);
+        boolean useIsolatedHostGuest = javaArgs.contains("-D" + GuestAccess.NAME_PROPERTY + "=host-isolated");
 
         if (!applicationModules.isEmpty()) {
 
-            if (!useEspressoGuest) {
+            if (!useEspressoGuest && !useIsolatedHostGuest) {
                 /* Remove modules that we already have built-in */
                 applicationModules.keySet().removeAll(getBuiltInModules());
 

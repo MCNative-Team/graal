@@ -38,6 +38,7 @@ import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 
 import com.oracle.svm.core.jdk.resources.NativeImageResourceFileSystemUtil;
 import com.oracle.svm.shared.util.VMError;
@@ -80,7 +81,7 @@ public class ResourcesUtils {
      */
     public static boolean resourceIsDirectory(URL url, boolean fromJar) throws IOException, URISyntaxException {
         if (fromJar) {
-            try (JarFile jf = new JarFile(urlToJarPath(url))) {
+            try (ZipFile jf = new ZipFile(urlToJarPath(url))) {
                 String path = url.getPath();
                 String fullResourcePath = path.substring(path.indexOf("!") + 1);
                 if (fullResourcePath.startsWith("/")) {

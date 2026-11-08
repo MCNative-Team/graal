@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.hosted.analysis;
 
+import com.oracle.svm.hosted.NativeImageOptions;
 import com.oracle.svm.hosted.SuppressSVMWarningsGuestValue;
 import java.util.regex.Pattern;
 
@@ -68,7 +69,7 @@ public class CallChecker {
         String calleeName = callee.getQualifiedName();
         if (illegalCalleesPattern.matcher(calleeName).find()) {
             String callerName = caller.getQualifiedName();
-            if (targetCallersPattern.matcher(callerName).find()) {
+            if (targetCallersPattern.matcher(callerName).find() && !NativeImageOptions.isInSelfHostedBuilderPackage(callerName)) {
                 SuppressSVMWarningsGuestValue suppress = SuppressSVMWarningsGuestValue.get(caller);
                 AnalysisType callerType = caller.getDeclaringClass();
                 while (suppress == null && callerType != null) {
