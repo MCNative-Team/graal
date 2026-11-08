@@ -82,7 +82,7 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
     private static final int FIELD_UNMATERIALIZED = -10;
     private static final int OFFSET_UNINITIALIZED = -11;
 
-    private final int flags;
+    private int flags;
     private final Symbol<Name> name;
     private final Symbol<Type> typeSymbol;
     private final JavaKind javaKind;
@@ -146,7 +146,7 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
         Symbol<Name> nameSymbol = SymbolsSupport.getNames().getOrCreate(originalField.getName());
         Symbol<Type> typeSymbol = CremaTypeAccess.jvmciNameToType(originalField.getType().getName());
         boolean isStable = GuestAnnotationAccess.isAnnotationPresent(originalField, jdk.internal.vm.annotation.Stable.class);
-        boolean isHidden = originalField.isInternal();
+        boolean isHidden = originalField.isInternal() || isInjectedBySubstitution(originalField);
         int flags = createFlags(originalField.getModifiers(), isStable, isHidden);
         InterpreterResolvedJavaField field = new InterpreterResolvedJavaField(
                         nameSymbol, typeSymbol, flags,
@@ -157,6 +157,20 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
                         originalField.getType().isWordType());
         field.setOriginalField(originalField);
         return field;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static boolean isInjectedBySubstitution(AnalysisField field) {
+        jdk.vm.ci.meta.ResolvedJavaField original = com.oracle.svm.util.OriginalFieldProvider.getOriginalField(field);
+        return original != null && !original.getDeclaringClass().getName().equals(field.getDeclaringClass().getName());
+    }
+
+    public final boolean isHiddenField() {
+        return (flags & ACC_HIDDEN) != 0;
+    }
+
+    public final void installClassFileModifiers(int modifiers) {
+        this.flags = (flags & ~JVM_RECOGNIZED_FIELD_MODIFIERS) | (modifiers & JVM_RECOGNIZED_FIELD_MODIFIERS);
     }
 
     private static int createFlags(int modifiers, boolean isStable, boolean isHidden) {
@@ -349,6 +363,21 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
         return declaringClass;
     }
 
+    private static volatile java.util.function.Function<InterpreterResolvedJavaField, JavaConstant> constantValueSource;
+
+    public static void setConstantValueSource(java.util.function.Function<InterpreterResolvedJavaField, JavaConstant> source) {
+        constantValueSource = source;
+    }
+
+    @Override
+    public JavaConstant getConstantValue() {
+        var source = constantValueSource;
+        if (source != null) {
+            return source.apply(this);
+        }
+        return ResolvedJavaField.super.getConstantValue();
+    }
+
     public final JavaConstant getUnmaterializedConstant() {
         assert offset == FIELD_UNMATERIALIZED;
         // constantValue can be "Illegal" for some folded constants, for which the value is not
@@ -426,7 +455,7 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
 
     @Override
     public final boolean isInternal() {
-        throw VMError.intentionallyUnimplemented();
+        return false;
     }
 
     @Override

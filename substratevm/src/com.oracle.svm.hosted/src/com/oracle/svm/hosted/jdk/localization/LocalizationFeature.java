@@ -272,7 +272,8 @@ public class LocalizationFeature implements InternalFeature {
             ImageSingletons.add(DefaultCharsetSingleton.class, new DefaultCharsetSingleton(defaultCharset));
         }
         if (substituteLoadLookup) {
-            BundleContentSubstitutedLocalizationSupport bundleContentSubstitutedLocalizationSupport = new BundleContentSubstitutedLocalizationSupport(allLocales, compressionPool);
+            BundleContentSubstitutedLocalizationSupport bundleContentSubstitutedLocalizationSupport = new BundleContentSubstitutedLocalizationSupport(allLocales, Options.IncludeAllLocales.getValue(),
+                            compressionPool);
             support = bundleContentSubstitutedLocalizationSupport;
             ImageSingletons.add(BundleContentSubstitutedLocalizationSupport.class, bundleContentSubstitutedLocalizationSupport);
         } else {

@@ -950,6 +950,30 @@ public class ModuleLayerFeature implements InternalFeature {
         private final Map<String, Object> runtimePackageToModule;
         private final Set<String> nativeAccessEnabled;
 
+        @SuppressWarnings("unchecked")
+        private static Module[] findSpecialModules(Field exportedPackages) throws IllegalAccessException {
+            Module javaBase = Object.class.getModule();
+            Map<String, Set<Module>> javaBaseExports = (Map<String, Set<Module>>) exportedPackages.get(javaBase);
+            Module everyone = javaBaseExports.get("java.lang").iterator().next();
+            Module allUnnamed = null;
+            for (Module module : ModuleLayer.boot().modules()) {
+                Map<String, Set<Module>> exports = (Map<String, Set<Module>>) exportedPackages.get(module);
+                if (exports == null) {
+                    continue;
+                }
+                for (Set<Module> targets : exports.values()) {
+                    for (Module target : targets) {
+                        ClassLoader loader = target.getClassLoader();
+                        if (target != everyone && !target.isNamed() && (loader == null || target != loader.getUnnamedModule())) {
+                            allUnnamed = target;
+                        }
+                    }
+                }
+            }
+            VMError.guarantee(!everyone.isNamed() && allUnnamed != null, "Could not find the special modules of the image running the builder.");
+            return new Module[]{everyone, allUnnamed};
+        }
+
         ModuleLayerFeatureUtils(ImageClassLoader cl) {
             runtimeModules = new HashMap<>();
             imageClassLoader = cl;
@@ -961,13 +985,21 @@ public class ModuleLayerFeature implements InternalFeature {
                 ModuleSupport.accessModuleByClass(ModuleSupport.Access.OPEN, ModuleLayerFeature.class, Module.class);
                 Field[] moduleClassFields = (Field[]) classGetDeclaredFields0Method.invoke(Module.class, false);
 
-                Field everyoneModuleField = findFieldByName(moduleClassFields, "EVERYONE_MODULE");
-                everyoneModuleField.setAccessible(true);
-                everyoneModule = (Module) everyoneModuleField.get(null);
+                if (NativeImageSystemClassLoader.builderIsNativeImage()) {
+                    Field exportedPackages = findFieldByName(moduleClassFields, "exportedPackages");
+                    exportedPackages.setAccessible(true);
+                    Module[] special = findSpecialModules(exportedPackages);
+                    everyoneModule = special[0];
+                    allUnnamedModule = special[1];
+                } else {
+                    Field everyoneModuleField = findFieldByName(moduleClassFields, "EVERYONE_MODULE");
+                    everyoneModuleField.setAccessible(true);
+                    everyoneModule = (Module) everyoneModuleField.get(null);
 
-                Field allUnnamedModuleField = findFieldByName(moduleClassFields, "ALL_UNNAMED_MODULE");
-                allUnnamedModuleField.setAccessible(true);
-                allUnnamedModule = (Module) allUnnamedModuleField.get(null);
+                    Field allUnnamedModuleField = findFieldByName(moduleClassFields, "ALL_UNNAMED_MODULE");
+                    allUnnamedModuleField.setAccessible(true);
+                    allUnnamedModule = (Module) allUnnamedModuleField.get(null);
+                }
 
                 if (ImageLayerBuildingSupport.buildingImageLayer()) {
                     LayeredModuleSingleton singleton = LayeredModuleSingleton.singleton();

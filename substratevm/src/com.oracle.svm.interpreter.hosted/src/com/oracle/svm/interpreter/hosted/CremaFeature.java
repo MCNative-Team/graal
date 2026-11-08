@@ -39,6 +39,7 @@ import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.word.Pointer;
 
+import com.oracle.graal.pointsto.meta.AnalysisField;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.meta.AnalysisType;
 import com.oracle.graal.pointsto.meta.AnalysisUniverse;
@@ -59,6 +60,7 @@ import com.oracle.svm.hosted.FeatureImpl;
 import com.oracle.svm.hosted.classloading.RuntimeClassLoadingFeature;
 import com.oracle.svm.hosted.code.CEntryPointCallStubSupport;
 import com.oracle.svm.hosted.code.CEntryPointData;
+import com.oracle.svm.hosted.image.NativeImageHeap;
 import com.oracle.svm.hosted.meta.HostedField;
 import com.oracle.svm.hosted.meta.HostedInstanceClass;
 import com.oracle.svm.hosted.meta.HostedMethod;
@@ -78,6 +80,7 @@ import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaField;
 
 /**
@@ -248,17 +251,17 @@ public class CremaFeature implements InternalFeature {
 
             // Setup fields info
             InterpreterResolvedObjectType objectType = (InterpreterResolvedObjectType) iType;
-            initializeInterpreterFields(iUniverse, (HostedField[]) type.getStaticFields());
+            initializeInterpreterFields(iUniverse, accessImpl.getHeap(), (HostedField[]) type.getStaticFields());
             if (!type.isInterface()) {
                 HostedInstanceClass instanceClass = (HostedInstanceClass) type;
                 objectType.setAfterFieldsOffset(instanceClass.getAfterFieldsOffset());
-                initializeInterpreterFields(iUniverse, instanceClass.getInstanceFields(false));
+                initializeInterpreterFields(iUniverse, accessImpl.getHeap(), instanceClass.getInstanceFields(false));
             }
             objectType.sortDeclaredFields();
         }
     }
 
-    private static void initializeInterpreterFields(BuildTimeInterpreterUniverse iUniverse, HostedField[] fields) {
+    private static void initializeInterpreterFields(BuildTimeInterpreterUniverse iUniverse, NativeImageHeap heap, HostedField[] fields) {
         for (HostedField hostedField : fields) {
             InterpreterResolvedJavaField iField = iUniverse.getField(hostedField.getWrapped());
             if (iField == null) {
@@ -270,7 +273,24 @@ public class CremaFeature implements InternalFeature {
                 continue;
             }
             iUniverse.initializeJavaFieldFromHosted(hostedField, iField);
+            if (hostedField.isUnmaterialized() && !iField.isUnmaterializedConstant()) {
+                throw VMError.shouldNotReachHere("unexpected location of " + hostedField);
+            }
+            if (hostedField.isUnmaterialized() && iField.getUnmaterializedConstant() == null) {
+                AnalysisField analysisField = hostedField.getWrapped();
+                if (hostedField.getType().isWordType() || analysisField.getJavaKind().isPrimitive() ||
+                                (analysisField.isStatic() && analysisField.getDeclaringClass().isEnum() && !isPrimitiveArray(analysisField.getType()) &&
+                                                (analysisField.isRead() || analysisField.isFolded()))) {
+                    BuildTimeInterpreterUniverse.setUnmaterializedConstantValue(iField, heap.hConstantReflection.readFieldValue(hostedField, null));
+                } else {
+                    BuildTimeInterpreterUniverse.setUnmaterializedConstantValue(iField, JavaConstant.forIllegal());
+                }
+            }
         }
+    }
+
+    private static boolean isPrimitiveArray(AnalysisType type) {
+        return type.isArray() && type.getComponentType().isPrimitive();
     }
 
     @Override

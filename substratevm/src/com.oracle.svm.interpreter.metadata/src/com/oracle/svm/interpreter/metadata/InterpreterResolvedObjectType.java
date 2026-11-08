@@ -465,10 +465,64 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
         }
         // Crema only ever creates InterpreterResolvedObjectTypes for arrays (see
         // createForInterpreter). At build time, InterpreterResolvedObjectTypes are
-        // created for AOT classes when RuntimeClassLoading is enabled. However,
-        // for these classes, Class.getRecordComponents routes to
-        // ImageReflectionMetadata.getRecordComponents which does not end up here.
-        throw VMError.shouldNotReachHere("getRecordComponents: class file attributes for " + toClassName() + " not available at runtime");
+        if (!isRecord()) {
+            return null;
+        }
+        var source = recordComponentsSource;
+        if (source != null) {
+            List<? extends ResolvedJavaRecordComponent> fromSource = source.apply(this);
+            if (fromSource != null) {
+                return fromSource;
+            }
+        }
+        java.lang.reflect.RecordComponent[] components = getJavaClass().getRecordComponents();
+        if (components == null) {
+            throw VMError.shouldNotReachHere("getRecordComponents: no reflection metadata for the record components of " + toClassName());
+        }
+        java.util.List<ResolvedJavaRecordComponent> result = new java.util.ArrayList<>(components.length);
+        for (java.lang.reflect.RecordComponent component : components) {
+            result.add(new ReflectionRecordComponent(this, component));
+        }
+        return result;
+    }
+
+    private static volatile java.util.function.Function<InterpreterResolvedObjectType, List<? extends ResolvedJavaRecordComponent>> recordComponentsSource;
+
+    public static void setRecordComponentsSource(java.util.function.Function<InterpreterResolvedObjectType, List<? extends ResolvedJavaRecordComponent>> source) {
+        recordComponentsSource = source;
+    }
+
+    private record ReflectionRecordComponent(InterpreterResolvedObjectType declaringRecord, java.lang.reflect.RecordComponent component) implements ResolvedJavaRecordComponent {
+        @Override
+        public ResolvedJavaType getDeclaringRecord() {
+            return declaringRecord;
+        }
+
+        @Override
+        public ResolvedJavaMethod getAccessor() {
+            java.lang.reflect.Method accessor = component.getAccessor();
+            return accessor == null ? null : CremaMethodAccess.toJVMCI(accessor);
+        }
+
+        @Override
+        public String getName() {
+            return component.getName();
+        }
+
+        @Override
+        public JavaType getType() {
+            return fromClass(component.getType());
+        }
+
+        @Override
+        public <T> T getDeclaredAnnotationInfo(java.util.function.Function<jdk.vm.ci.meta.annotation.AnnotationsInfo, T> parser) {
+            return parser == null ? null : parser.apply(null);
+        }
+
+        @Override
+        public jdk.vm.ci.meta.annotation.AnnotationsInfo getTypeAnnotationInfo() {
+            return null;
+        }
     }
 
     @Override
@@ -495,6 +549,12 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
     @Override
     public final boolean isAssignableFrom(ResolvedJavaType other) {
         if (other instanceof InterpreterResolvedObjectType o) {
+            if (isJavaLangObject()) {
+                return true;
+            }
+            if (isArray() && o.isArray()) {
+                return getComponentType().isAssignableFrom((ResolvedJavaType) o.getComponentType());
+            }
             return isSubTypeOf(this, o);
         }
         return false;
@@ -575,6 +635,33 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
     }
 
     @Override
+    public final boolean declaresDefaultMethods() {
+        if (!isInterface()) {
+            return false;
+        }
+        for (InterpreterResolvedJavaMethod method : declaredMethods) {
+            if (!method.isStatic() && !method.isAbstract()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public final boolean hasDefaultMethods() {
+        if (declaresDefaultMethods()) {
+            return true;
+        }
+        for (InterpreterResolvedJavaType superInterface : getInterfaces()) {
+            if (superInterface.hasDefaultMethods()) {
+                return true;
+            }
+        }
+        InterpreterResolvedJavaType superClass = isInterface() ? null : getSuperclass();
+        return superClass != null && superClass.hasDefaultMethods();
+    }
+
+    @Override
     public final InterpreterResolvedJavaMethod[] getDeclaredMethods(boolean link) {
         if (link) {
             link();
@@ -649,6 +736,17 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
         this.declaredMethods = declaredMethods;
     }
 
+    private volatile ResolvedJavaMethod classFileInitializer;
+
+    public final void installClassFileInitializer(ResolvedJavaMethod initializer) {
+        this.classFileInitializer = initializer;
+    }
+
+    @Override
+    public ResolvedJavaMethod getClassInitializer() {
+        return classFileInitializer;
+    }
+
     public final void setDeclaredFields(InterpreterResolvedJavaField[] declaredFields) {
         this.declaredFields = declaredFields;
     }
@@ -673,15 +771,52 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
         return afterFieldsOffset;
     }
 
+    private static volatile java.util.function.Consumer<InterpreterResolvedObjectType> missingConstantPoolHandler;
+
+    public static void setMissingConstantPoolHandler(java.util.function.Consumer<InterpreterResolvedObjectType> handler) {
+        missingConstantPoolHandler = handler;
+    }
+
+    final InterpreterConstantPool loadMissingConstantPool() {
+        var handler = missingConstantPoolHandler;
+        if (handler != null) {
+            handler.accept(this);
+        }
+        return getConstantPool();
+    }
+
+    private static volatile java.util.function.Predicate<InterpreterResolvedJavaField> listedFields;
+
+    public static void setListedFields(java.util.function.Predicate<InterpreterResolvedJavaField> filter) {
+        listedFields = filter;
+    }
+
+    private static boolean isListed(InterpreterResolvedJavaField f, boolean all) {
+        var filter = listedFields;
+        return all || filter == null || filter.test(f);
+    }
+
+    public final InterpreterResolvedJavaField[] getAllInstanceFields(boolean includeSuperclasses) {
+        return getInstanceFields(includeSuperclasses, true);
+    }
+
+    public final InterpreterResolvedJavaField[] getAllStaticFields() {
+        return getStaticFields(true);
+    }
+
     /// Returns instance fields in ascending offset order once declared fields have been sorted.
     /// Inherited fields are merged by offset because a subclass can fill gaps in its superclass's
     /// layout.
     @Override
     public InterpreterResolvedJavaField[] getInstanceFields(boolean includeSuperclasses) {
+        return getInstanceFields(includeSuperclasses, false);
+    }
+
+    private InterpreterResolvedJavaField[] getInstanceFields(boolean includeSuperclasses, boolean all) {
         // Collect non-static fields declared in this class
         int thisClazzFieldCount = 0;
         for (InterpreterResolvedJavaField f : declaredFields) {
-            if (!f.isStatic()) {
+            if (!f.isStatic() && isListed(f, all)) {
                 thisClazzFieldCount++;
             }
         }
@@ -693,7 +828,7 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
             thisClazzFields = new InterpreterResolvedJavaField[thisClazzFieldCount];
             int idx = 0;
             for (InterpreterResolvedJavaField f : declaredFields) {
-                if (!f.isStatic()) {
+                if (!f.isStatic() && isListed(f, all)) {
                     thisClazzFields[idx++] = f;
                 }
             }
@@ -704,7 +839,7 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
             return thisClazzFields;
         }
 
-        InterpreterResolvedJavaField[] parent = superclass.getInstanceFields(true);
+        InterpreterResolvedJavaField[] parent = superclass.getInstanceFields(true, all);
         if (parent.length == 0) {
             return thisClazzFields;
         }
@@ -730,13 +865,17 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
     /// Returns declared static fields in offset order once declared fields have been sorted.
     @Override
     public InterpreterResolvedJavaField[] getStaticFields() {
+        return getStaticFields(false);
+    }
+
+    private InterpreterResolvedJavaField[] getStaticFields(boolean all) {
         InterpreterResolvedJavaField[] declared = this.declaredFields;
         if (declared == null || declared.length == 0) {
             return InterpreterResolvedJavaField.EMPTY_ARRAY;
         }
         int thisClazzStaticFieldCount = 0;
         for (InterpreterResolvedJavaField f : declared) {
-            if (f.isStatic()) {
+            if (f.isStatic() && isListed(f, all)) {
                 thisClazzStaticFieldCount++;
             }
         }
@@ -746,7 +885,7 @@ public class InterpreterResolvedObjectType extends InterpreterResolvedJavaType {
         InterpreterResolvedJavaField[] thisClazzStaticFields = new InterpreterResolvedJavaField[thisClazzStaticFieldCount];
         int idx = 0;
         for (InterpreterResolvedJavaField f : declared) {
-            if (f.isStatic()) {
+            if (f.isStatic() && isListed(f, all)) {
                 thisClazzStaticFields[idx++] = f;
             }
         }

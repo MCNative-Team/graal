@@ -180,7 +180,35 @@ public class InterpreterConstantPool extends ConstantPool implements jdk.vm.ci.m
 
     @Override
     public JavaMethod lookupMethod(int cpi, int opcode, ResolvedJavaMethod caller) {
-        throw VMError.intentionallyUnimplemented();
+        if (opcode == INVOKEDYNAMIC) {
+            InterpreterResolvedJavaMethod hostedInvoker = peekHostedInvokeDynamicInvoker(cpi);
+            if (hostedInvoker != null) {
+                return hostedInvoker;
+            }
+        } else {
+            Object entry = resolveEagerly(cpi);
+            if (entry instanceof LinkedInvokeCacheEntry linkedInvokeCacheEntry) {
+                return linkedInvokeCacheEntry.resolvedMethod;
+            }
+            if (entry instanceof JavaMethod method) {
+                return method;
+            }
+        }
+        return lookupMethod(cpi, opcode);
+    }
+
+    private Object resolveEagerly(int cpi) {
+        Object entry = objAt(cpi);
+        if (isUnresolved(entry) && RuntimeClassLoading.isSupported()) {
+            try {
+                Object resolved = resolvedAt(cpi, holder, false);
+                if (!(resolved instanceof StickyConstantError)) {
+                    entry = resolved;
+                }
+            } catch (UnsupportedResolutionException | LinkageError e) {
+            }
+        }
+        return entry;
     }
 
     @Override
@@ -278,7 +306,14 @@ public class InterpreterConstantPool extends ConstantPool implements jdk.vm.ci.m
 
     @Override
     public JavaConstant lookupAppendix(int cpi, int opcode) {
+        if (opcode == Bytecodes.INVOKEVIRTUAL) {
+            Object appendix = peekInvokeAppendix(cpi, opcode);
+            return appendix == null ? null : SubstrateObjectConstant.forObject(appendix);
+        }
         assert opcode == INVOKEDYNAMIC;
+        if (peekHostedInvokeDynamicInvoker(cpi) != null) {
+            return lookupAppendix(cpi & 0xFFFF, INVOKEDYNAMIC);
+        }
         JavaConstant appendix = (JavaConstant) objAt(cpi);
         /*
          * Image-heap constants store invokedynamic appendices as ReferenceConstant wrappers while
@@ -326,6 +361,14 @@ public class InterpreterConstantPool extends ConstantPool implements jdk.vm.ci.m
         return result;
     }
 
+    private InterpreterResolvedJavaMethod peekHostedInvokeDynamicInvoker(int rawIndex) {
+        int indyCpi = rawIndex >>> 16;
+        if (indyCpi == 0 || indyCpi >= cachedEntries.length) {
+            return null;
+        }
+        return cachedEntries[indyCpi] instanceof InterpreterResolvedJavaMethod invoker ? invoker : null;
+    }
+
     /**
      * Returns a cached entry without resolution.
      */
@@ -366,8 +409,27 @@ public class InterpreterConstantPool extends ConstantPool implements jdk.vm.ci.m
     // region Unimplemented methods
 
     @Override
+    public void loadReferencedType(int cpi, int opcode, boolean initialize) {
+        loadReferencedType(cpi, opcode);
+        if (initialize && opcode != INVOKEDYNAMIC && lookupReferencedType(cpi, opcode) instanceof InterpreterResolvedJavaType type) {
+            type.initialize();
+        }
+    }
+
+    @Override
     public void loadReferencedType(int cpi, int opcode) {
-        throw VMError.intentionallyUnimplemented();
+        switch (opcode) {
+            case Bytecodes.CHECKCAST, Bytecodes.INSTANCEOF, Bytecodes.NEW, Bytecodes.ANEWARRAY, Bytecodes.MULTIANEWARRAY -> resolveEagerly(cpi);
+            case Bytecodes.LDC, Bytecodes.LDC_W, Bytecodes.LDC2_W -> {
+                if (tagAt(cpi) == ConstantPool.Tag.CLASS) {
+                    resolveEagerly(cpi);
+                }
+            }
+            case Bytecodes.GETSTATIC, Bytecodes.PUTSTATIC, Bytecodes.GETFIELD, Bytecodes.PUTFIELD, Bytecodes.INVOKEVIRTUAL, Bytecodes.INVOKESPECIAL, Bytecodes.INVOKESTATIC,
+                            Bytecodes.INVOKEINTERFACE -> resolveEagerly(cpi);
+            default -> {
+            }
+        }
     }
 
     @Override
@@ -419,7 +481,7 @@ public class InterpreterConstantPool extends ConstantPool implements jdk.vm.ci.m
 
     @Override
     public String lookupUtf8(int cpi) {
-        throw VMError.intentionallyUnimplemented();
+        return utf8At(cpi).toString();
     }
 
     @Override

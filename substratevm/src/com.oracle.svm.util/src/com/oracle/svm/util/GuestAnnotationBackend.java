@@ -28,6 +28,8 @@ import java.lang.annotation.Annotation;
 import java.lang.annotation.AnnotationFormatError;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -47,6 +49,9 @@ import jdk.vm.ci.meta.annotation.Annotated;
 @Platforms(Platform.HOSTED_ONLY.class)
 final class GuestAnnotationBackend extends AnnotatedObjectAccess {
 
+    private static final boolean CATALOGUE_BUILDER_ONLY_TYPES = Boolean.getBoolean("svm.isolated.catalogue");
+    private static final Set<Class<?>> REPORTED_BUILDER_ONLY_TYPES = ConcurrentHashMap.newKeySet();
+
     /** Creates the fully isolated builder-to-guest metadata backend. */
     GuestAnnotationBackend() {
     }
@@ -57,7 +62,8 @@ final class GuestAnnotationBackend extends AnnotatedObjectAccess {
      */
     @Override
     public boolean hasAnnotation(Annotated element, Class<? extends Annotation> annotationType) {
-        return hasAnnotation(element, lookupSharedAnnotationType(annotationType));
+        ResolvedJavaType guestType = lookupSharedAnnotationType(annotationType);
+        return guestType != null && hasAnnotation(element, guestType);
     }
 
     /**
@@ -67,7 +73,8 @@ final class GuestAnnotationBackend extends AnnotatedObjectAccess {
      */
     @Override
     public <T extends Annotation> AnnotationValue getAnnotationValue(Annotated element, Class<T> annotationType) {
-        return getAnnotationValue(element, lookupSharedAnnotationType(annotationType), false);
+        ResolvedJavaType guestType = lookupSharedAnnotationType(annotationType);
+        return guestType == null ? null : getAnnotationValue(element, guestType, false);
     }
 
     /**
@@ -117,6 +124,12 @@ final class GuestAnnotationBackend extends AnnotatedObjectAccess {
         try {
             resolvedType = access.lookupType(annotationType);
         } catch (LinkageError e) {
+            if (CATALOGUE_BUILDER_ONLY_TYPES) {
+                if (REPORTED_BUILDER_ONLY_TYPES.add(annotationType)) {
+                    System.out.println("[host-isolated] builder queries guest for builder-only annotation " + annotationType.getName());
+                }
+                return null;
+            }
             throw new IllegalArgumentException("Annotation class must be shared and resolvable in the guest context: " + annotationType.getName(), e);
         }
         if (!resolvedType.isAnnotation()) {

@@ -131,7 +131,7 @@ public final class LinkAtBuildTimeSupport {
 
         JavaConstant javaClass = guestAccess.getProviders().getConstantReflection().asJavaClass(type);
         JavaConstant loader = guestAccess.invoke(guestAccess.elements.java_lang_Class_getClassLoader, javaClass);
-        JavaConstant applicationLoader = guestAccess.invokeStatic(guestAccess.elements.java_lang_ClassLoader_getSystemClassLoader);
+        JavaConstant applicationLoader = guestAccess.getAppClassLoader();
         while (!loader.isNull()) {
             if (loader.equals(applicationLoader)) {
                 assert !type.isPrimitive() : "Primitive classes are not loaded via NativeImageClassLoader";

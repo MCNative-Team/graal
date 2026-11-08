@@ -467,6 +467,10 @@ public abstract class HostVM {
         return isTypeIncludedInSharedLayer(field.getDeclaringClass());
     }
 
+    public boolean hasUnknownFieldValue(@SuppressWarnings("unused") ResolvedJavaField field) {
+        return false;
+    }
+
     /** Returns true for fields that should be always closed, even in an open-world analysis. */
     public boolean isAlwaysClosedField(@SuppressWarnings("unused") ResolvedJavaField field) {
         return true;

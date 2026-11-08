@@ -25,6 +25,7 @@
 
 package com.oracle.svm.hosted;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -52,7 +53,11 @@ public final class ProgressReporterCHelper {
                 /* ignore, fall through to warning below */
             }
         }
-        LogUtils.warning("Helper library libreporterchelper not available for host platform. Terminal width and peak RSS will be incorrect.");
+        if (getPeakRSSFromProcFS() >= 0) {
+            LogUtils.warning("Helper library libreporterchelper not available for host platform. Terminal width will be incorrect.");
+        } else {
+            LogUtils.warning("Helper library libreporterchelper not available for host platform. Terminal width and peak RSS will be incorrect.");
+        }
     }
 
     private ProgressReporterCHelper() {
@@ -80,8 +85,21 @@ public final class ProgressReporterCHelper {
         try {
             return getPeakRSS0();
         } catch (UnsatisfiedLinkError e) {
-            return -1;
+            return getPeakRSSFromProcFS();
         }
+    }
+
+    private static long getPeakRSSFromProcFS() {
+        try {
+            for (String line : Files.readAllLines(Paths.get("/proc/self/status"))) {
+                if (line.startsWith("VmHWM:")) {
+                    String[] parts = line.substring("VmHWM:".length()).trim().split("\\s+");
+                    return Long.parseLong(parts[0]) * 1024;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+        }
+        return -1;
     }
 
     private static native long getPeakRSS0();

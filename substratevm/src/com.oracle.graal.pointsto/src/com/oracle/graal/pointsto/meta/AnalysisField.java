@@ -458,6 +458,10 @@ public abstract class AnalysisField extends AnalysisElement implements WrappedJa
         this.position = newPosition;
     }
 
+    public boolean hasPosition() {
+        return position != -1;
+    }
+
     public int getPosition() {
         AnalysisError.guarantee(position != -1, "Unknown position for field %s", this);
         return position;

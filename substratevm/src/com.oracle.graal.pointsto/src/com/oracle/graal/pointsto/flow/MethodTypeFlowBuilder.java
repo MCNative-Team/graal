@@ -1871,7 +1871,9 @@ public class MethodTypeFlowBuilder {
     }
 
     private void processOpenWorldField(PointsToAnalysisField field) {
-        if (!bb.getExtensionPolicy().isFieldClosed(field)) {
+        if (bb.getHostVM().hasUnknownFieldValue(field.getWrapped())) {
+            field.injectUnknownFieldValue();
+        } else if (!bb.getExtensionPolicy().isFieldClosed(field)) {
             /*
              * External writes may supply arrays whose elements are not covered by analyzed stores
              * or heap scanning. Summarize these contents as well as the field references.

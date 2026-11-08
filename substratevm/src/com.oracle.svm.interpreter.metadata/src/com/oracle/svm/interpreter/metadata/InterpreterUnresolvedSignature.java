@@ -133,12 +133,23 @@ public final class InterpreterUnresolvedSignature implements Signature, Substrat
 
     @Override
     public JavaType getParameterType(int index, ResolvedJavaType accessingClass) {
-        return parameterTypes[index];
+        return resolveIfLoaded(parameterTypes[index], accessingClass);
     }
 
     @Override
     public JavaType getReturnType(ResolvedJavaType accessingClass) {
-        return returnType;
+        return resolveIfLoaded(returnType, accessingClass);
+    }
+
+    private static JavaType resolveIfLoaded(JavaType type, ResolvedJavaType accessingClass) {
+        if (!(accessingClass instanceof InterpreterResolvedJavaType) || !(type instanceof UnresolvedJavaType unresolved) || !org.graalvm.nativeimage.ImageInfo.inImageRuntimeCode()) {
+            return type;
+        }
+        Class<?> cls = com.oracle.svm.core.hub.crema.CremaSupport.singleton().findLoadedClass(unresolved, accessingClass);
+        if (cls == null) {
+            return type;
+        }
+        return (JavaType) com.oracle.svm.core.hub.DynamicHubUtils.getInterpreterType(com.oracle.svm.guest.staging.core.hub.DynamicHub.fromClass(cls));
     }
 
     @Override

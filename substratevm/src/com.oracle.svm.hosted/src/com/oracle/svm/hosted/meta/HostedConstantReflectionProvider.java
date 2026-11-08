@@ -78,7 +78,7 @@ public class HostedConstantReflectionProvider extends AnalysisConstantReflection
 
     /** Same as {@link #readFieldValue}, except that the field value must be available. */
     public JavaConstant readConstantField(ResolvedJavaField field, JavaConstant receiver) {
-        return Objects.requireNonNull(readFieldValueHelper(field, receiver, true));
+        return Objects.requireNonNull(readFieldValueHelper(field, receiver, true), () -> "No value available for field " + field.format("%H.%n"));
     }
 
     private JavaConstant readFieldValueHelper(ResolvedJavaField field, JavaConstant receiver, boolean readRelocatableValues) {

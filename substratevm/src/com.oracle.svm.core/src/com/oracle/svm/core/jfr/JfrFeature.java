@@ -103,10 +103,14 @@ public class JfrFeature implements InternalFeature {
     private static final boolean HOSTED_ENABLED;
     static {
         boolean hostEnabled;
-        try {
-            hostEnabled = Boolean.parseBoolean(getDiagnosticBean().getVMOption("FlightRecorder").getValue());
-        } catch (IllegalArgumentException e) {
+        if ("Substrate VM".equals(System.getProperty("java.vm.name"))) {
             hostEnabled = false;
+        } else {
+            try {
+                hostEnabled = Boolean.parseBoolean(getDiagnosticBean().getVMOption("FlightRecorder").getValue());
+            } catch (IllegalArgumentException e) {
+                hostEnabled = false;
+            }
         }
         HOSTED_ENABLED = hostEnabled;
     }

@@ -33,7 +33,6 @@ import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.jdk.localization.BundleContentSubstitutedLocalizationSupport;
 import com.oracle.svm.core.jdk.localization.substitutions.modes.SubstituteLoadLookup;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -53,7 +52,7 @@ final class Target_sun_util_resources_ParallelListResourceBundle_SubstituteLoadL
     @Substitute
     private void setParallelContents(OpenListResourceBundle rb) {
         /* Extracted contents already include supplementary contents; keep getContents unreachable. */
-        if (RuntimeClassLoading.isSupported() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
+        if (BundleContentSubstitutedLocalizationSupport.supportsRuntimeLoadedJDKBundles() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
             if (rb == null) {
                 parallelContents.compareAndSet(null, null, false, true);
             } else {
@@ -64,7 +63,7 @@ final class Target_sun_util_resources_ParallelListResourceBundle_SubstituteLoadL
 
     @Substitute
     private boolean areParallelContentsComplete() {
-        if (RuntimeClassLoading.isSupported() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
+        if (BundleContentSubstitutedLocalizationSupport.supportsRuntimeLoadedJDKBundles() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
             if (parallelContents.isMarked()) {
                 return true;
             }
@@ -77,7 +76,7 @@ final class Target_sun_util_resources_ParallelListResourceBundle_SubstituteLoadL
 
     @Substitute
     private void loadLookupTablesIfNecessary() {
-        if (RuntimeClassLoading.isSupported() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
+        if (BundleContentSubstitutedLocalizationSupport.supportsRuntimeLoadedJDKBundles() && DynamicHub.fromClass(getClass()).isRuntimeLoaded()) {
             ConcurrentMap<String, Object> localLookup = lookup;
             if (localLookup == null) {
                 localLookup = new ConcurrentHashMap<>();

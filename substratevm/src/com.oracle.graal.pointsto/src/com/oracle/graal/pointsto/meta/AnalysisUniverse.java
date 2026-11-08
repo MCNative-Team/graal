@@ -53,6 +53,7 @@ import com.oracle.graal.pointsto.heap.HeapSnapshotVerifier;
 import com.oracle.graal.pointsto.heap.HostedValuesProvider;
 import com.oracle.graal.pointsto.heap.ImageHeapConstant;
 import com.oracle.graal.pointsto.heap.ImageHeapScanner;
+import com.oracle.graal.pointsto.infrastructure.NativeHostSupport;
 import com.oracle.graal.pointsto.infrastructure.ResolvedSignature;
 import com.oracle.graal.pointsto.infrastructure.SubstitutionProcessor;
 import com.oracle.graal.pointsto.infrastructure.Universe;
@@ -236,6 +237,7 @@ public class AnalysisUniverse implements Universe {
              */
             throw AnalysisError.typeNotFound(type);
         }
+        NativeHostSupport.typeUsed(type);
 
         /* Run additional checks on the type. */
         hostVM.checkType(type, this);
@@ -445,6 +447,7 @@ public class AnalysisUniverse implements Universe {
         if (sealed) {
             return null;
         }
+        NativeHostSupport.typeUsed(method.getDeclaringClass());
         AnalysisMethod newValue = analysisFactory.createMethod(this, method);
         AnalysisMethod result = methods.computeIfAbsent(method, m -> {
             if (newValue.isInSharedLayer()) {

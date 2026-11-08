@@ -91,24 +91,63 @@ import jdk.vm.ci.runtime.JVMCIRuntime;
  */
 final class HostVMAccess implements VMAccess {
     private final ClassLoader appClassLoader;
+    private final boolean isolated;
     private final Providers providers;
     private final Module hostImplModule;
+    private final HostVMAccessBuilder.NativeHost nativeHost;
     private final Map<HostProxyMethodMapKey, Map<Method, MethodHandle>> hostProxyMethodMap = new ConcurrentHashMap<>();
     private final HostProxyHandlerMethodHandles hostProxyMethodHandles;
 
     HostVMAccess(ClassLoader appClassLoader) {
+        this(appClassLoader, false);
+    }
+
+    HostVMAccess(ClassLoader appClassLoader, boolean isolated) {
         this.appClassLoader = appClassLoader;
-        JVMCIRuntime runtime = JVMCI.getRuntime();
-        this.hostImplModule = runtime.getClass().getModule();
-        GraalRuntime graalRuntime = ((GraalJVMCICompiler) runtime.getCompiler()).getGraalRuntime();
-        Backend hostBackend = graalRuntime.getCapability(RuntimeProvider.class).getHostBackend();
-        providers = hostBackend.getProviders();
+        this.isolated = isolated;
+        Providers hostProviders;
+        this.nativeHost = HostVMAccessBuilder.nativeHost();
+        if (nativeHost != null) {
+            this.hostImplModule = null;
+            hostProviders = nativeHost.createProviders(appClassLoader);
+        } else {
+            JVMCIRuntime runtime = JVMCI.getRuntime();
+            this.hostImplModule = runtime.getClass().getModule();
+            GraalRuntime graalRuntime = graalRuntime(runtime);
+            Backend hostBackend = graalRuntime.getCapability(RuntimeProvider.class).getHostBackend();
+            hostProviders = hostBackend.getProviders();
+        }
+        providers = isolated ? hostProviders.copyWith(new IsolatedMetaAccessProvider(hostProviders.getMetaAccess(), appClassLoader)) : hostProviders;
         hostProxyMethodHandles = getHostProxyMethodHandles(providers);
+    }
+
+    private static GraalRuntime graalRuntime(JVMCIRuntime runtime) {
+        if (runtime.getCompiler() instanceof GraalJVMCICompiler compiler) {
+            return compiler.getGraalRuntime();
+        }
+        try {
+            Object options = Class.forName("jdk.graal.compiler.hotspot.HotSpotGraalOptionValues").getMethod("defaultOptions").invoke(null);
+            Method selectFactory = findStaticMethod(Class.forName("jdk.graal.compiler.hotspot.CompilerConfigurationFactory"), "selectFactory", 3);
+            Object configurationFactory = selectFactory.invoke(null, null, options, runtime);
+            Method createCompiler = findStaticMethod(Class.forName("jdk.graal.compiler.hotspot.HotSpotGraalCompilerFactory"), "createCompiler", 5);
+            return ((GraalJVMCICompiler) createCompiler.invoke(null, "VMAccess", runtime, options, configurationFactory, null)).getGraalRuntime();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot create a Graal runtime for " + runtime, e);
+        }
+    }
+
+    private static Method findStaticMethod(Class<?> holder, String name, int parameterCount) throws NoSuchMethodException {
+        for (Method m : holder.getMethods()) {
+            if (m.getName().equals(name) && m.getParameterCount() == parameterCount && Modifier.isStatic(m.getModifiers())) {
+                return m;
+            }
+        }
+        throw new NoSuchMethodException(holder.getName() + "." + name);
     }
 
     @Override
     public boolean isFullyIsolated() {
-        return false;
+        return isolated;
     }
 
     @Override
@@ -118,17 +157,17 @@ final class HostVMAccess implements VMAccess {
 
     @Override
     public boolean owns(ResolvedJavaType value) {
-        return value.getClass().getModule() == hostImplModule;
+        return nativeHost != null ? nativeHost.owns(value) : value.getClass().getModule() == hostImplModule;
     }
 
     @Override
     public boolean owns(ResolvedJavaMethod value) {
-        return value.getClass().getModule() == hostImplModule;
+        return nativeHost != null ? nativeHost.owns(value) : value.getClass().getModule() == hostImplModule;
     }
 
     @Override
     public boolean owns(ResolvedJavaField value) {
-        return value.getClass().getModule() == hostImplModule;
+        return nativeHost != null ? nativeHost.owns(value) : value.getClass().getModule() == hostImplModule;
     }
 
     @Override
@@ -464,6 +503,11 @@ final class HostVMAccess implements VMAccess {
     @Override
     public ResolvedJavaType lookupPlatformClassLoaderType(String name) {
         return lookupType(name, ClassLoader.getPlatformClassLoader());
+    }
+
+    @Override
+    public JavaConstant getAppClassLoader() {
+        return providers.getSnippetReflection().forObject(appClassLoader);
     }
 
     @Override

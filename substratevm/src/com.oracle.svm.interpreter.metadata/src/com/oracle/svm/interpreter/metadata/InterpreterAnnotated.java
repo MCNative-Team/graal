@@ -33,13 +33,47 @@ import jdk.vm.ci.meta.annotation.AnnotationsInfo;
 
 public class InterpreterAnnotated implements Annotated {
 
+    public enum AnnotationsKind {
+        DECLARED,
+        TYPE,
+        PARAMETER,
+        DEFAULT
+    }
+
+    public interface AnnotationsSource {
+        AnnotationsInfo get(InterpreterAnnotated element, AnnotationsKind kind);
+
+        default <T> T parseDeclared(InterpreterAnnotated element, Function<AnnotationsInfo, T> parser) {
+            return parser.apply(get(element, AnnotationsKind.DECLARED));
+        }
+    }
+
+    private static volatile AnnotationsSource annotationsSource;
+
+    public static void setAnnotationsSource(AnnotationsSource source) {
+        annotationsSource = source;
+    }
+
+    protected final AnnotationsInfo annotationsInfo(AnnotationsKind kind) {
+        AnnotationsSource source = annotationsSource;
+        if (source == null) {
+            throw VMError.intentionallyUnimplemented();
+        }
+        return source.get(this, kind);
+    }
+
     @Override
+    @SuppressWarnings("unchecked")
     public <T> T getDeclaredAnnotationInfo(Function<AnnotationsInfo, T> parser) {
-        throw VMError.intentionallyUnimplemented();
+        AnnotationsSource source = annotationsSource;
+        if (parser == null || source == null) {
+            return (T) annotationsInfo(AnnotationsKind.DECLARED);
+        }
+        return source.parseDeclared(this, parser);
     }
 
     @Override
     public AnnotationsInfo getTypeAnnotationInfo() {
-        throw VMError.intentionallyUnimplemented();
+        return annotationsInfo(AnnotationsKind.TYPE);
     }
 }

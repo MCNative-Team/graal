@@ -24,9 +24,14 @@
  */
 package com.oracle.svm.hosted;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import org.graalvm.nativeimage.ImageSingletons;
@@ -45,6 +50,7 @@ import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.layeredimagesingleton.LoadedLayeredImageSingletonInfo;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.ArgsSupport;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
@@ -78,6 +84,7 @@ import jdk.graal.compiler.vmaccess.InvocationException;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
@@ -129,6 +136,74 @@ final class GuestImageGeneratorSupport {
         ResolvedJavaType implementationType = access.lookupType(getLibCIdentityClass(selectedLibC));
         JavaConstant guestLibC = JVMCIReflectionUtil.newInstance(implementationType);
         GuestImageSingletonSupport.add(LibCBase.class, guestLibC);
+    }
+
+    static void installDependencyBridge() {
+        GuestAccess access = GuestAccess.get();
+        if (!access.isFullyIsolated() || GuestImageSingletonSupport.contains(GuestStagingDependencyBridge.class)) {
+            return;
+        }
+        ResolvedJavaType bridgeType = access.lookupType(GuestStagingDependencyBridge.class);
+        Class<?> guestInterface = access.getProviders().getSnippetReflection().originalClass(bridgeType);
+        VMError.guarantee(guestInterface != null, "The guest does not share the builder's heap: %s", bridgeType);
+        Object target = ImageSingletons.lookup(GuestStagingDependencyBridge.class);
+        Object proxy = Proxy.newProxyInstance(guestInterface.getClassLoader(), new Class<?>[]{guestInterface}, new SharedJDKForwarder(target));
+        GuestImageSingletonSupport.add(bridgeType, access.getProviders().getSnippetReflection().forObject(proxy));
+    }
+
+    static void initializeWordImplementation(MetaAccessProvider guestMetaAccess) {
+        if (GuestAccess.get().isFullyIsolated()) {
+            guestMetaAccess.lookupJavaType(org.graalvm.word.impl.Word.class).initialize();
+        }
+    }
+
+    private static final class SharedJDKForwarder implements InvocationHandler {
+        private final Object target;
+        private final Map<Method, Method> targetMethods = new ConcurrentHashMap<>();
+
+        SharedJDKForwarder(Object target) {
+            this.target = target;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (method.getDeclaringClass() == Object.class) {
+                return method.invoke(target, args);
+            }
+            Method targetMethod = targetMethods.computeIfAbsent(method, this::findTargetMethod);
+            try {
+                return targetMethod.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        }
+
+        private Method findTargetMethod(Method method) {
+            if (!isShared(method.getReturnType()) || !Arrays.stream(method.getParameterTypes()).allMatch(SharedJDKForwarder::isShared)) {
+                throw VMError.shouldNotReachHere("Bridge method passes guest objects: " + method);
+            }
+            System.out.println("[host-isolated] guest calls builder bridge method " + method.getName());
+            try {
+                Method targetMethod = target.getClass().getMethod(method.getName(), method.getParameterTypes());
+                targetMethod.setAccessible(true);
+                return targetMethod;
+            } catch (NoSuchMethodException e) {
+                throw VMError.shouldNotReachHere(e);
+            }
+        }
+
+        private static boolean isShared(Class<?> type) {
+            Class<?> elemental = type;
+            while (elemental.isArray()) {
+                elemental = elemental.getComponentType();
+            }
+            if (elemental.isPrimitive()) {
+                return true;
+            }
+            Module module = elemental.getModule();
+            return module.isNamed() && module.getLayer() == ModuleLayer.boot() &&
+                            (module.getName().startsWith("java.") || (module.getName().startsWith("jdk.") && !module.getName().startsWith("jdk.graal.")));
+        }
     }
 
     /**

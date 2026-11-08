@@ -31,11 +31,15 @@ import static com.oracle.svm.shared.option.CommonOptionParser.BooleanOptionForma
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 import java.util.function.Predicate;
 
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
+import org.graalvm.nativeimage.ImageInfo;
 
 import com.oracle.svm.shared.option.CommonOptionParser;
 import com.oracle.svm.shared.option.CommonOptionParser.BooleanOptionFormat;
@@ -62,7 +66,7 @@ public final class PointsToOptionParser {
 
     private PointsToOptionParser() {
         ClassLoader appClassLoader = PointsToOptionParser.class.getClassLoader();
-        Iterable<OptionDescriptors> optionDescriptors = OptionsContainer.getDiscoverableOptions(appClassLoader);
+        Iterable<OptionDescriptors> optionDescriptors = ImageInfo.inImageRuntimeCode() ? getOptionDescriptorsInImage() : OptionsContainer.getDiscoverableOptions(appClassLoader);
         CommonOptionParser.collectOptions(optionDescriptors, descriptor -> {
             String name = descriptor.getName();
             if (descriptor.getOptionKey() != null) {
@@ -72,6 +76,25 @@ public final class PointsToOptionParser {
                 }
             }
         });
+    }
+
+    private static Iterable<OptionDescriptors> getOptionDescriptorsInImage() {
+        List<OptionDescriptors> result = new ArrayList<>();
+        PointsToOptionParser.class.getModule().addUses(OptionDescriptors.class);
+        Iterator<OptionDescriptors> iterator = ServiceLoader.load(OptionDescriptors.class, ClassLoader.getSystemClassLoader()).iterator();
+        while (true) {
+            try {
+                if (!iterator.hasNext()) {
+                    break;
+                }
+                OptionDescriptors descriptors = iterator.next();
+                if (descriptors.getContainer().optionsAreDiscoverable()) {
+                    result.add(descriptors);
+                }
+            } catch (ServiceConfigurationError e) {
+            }
+        }
+        return result;
     }
 
     public OptionValues parse(String[] args) {

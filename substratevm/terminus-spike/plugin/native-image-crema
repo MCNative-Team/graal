@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Runs a Native Image build with the native builder instead of the GraalVM's builder on HotSpot.
+
+Takes the same arguments as native-image. The GraalVM installation is not modified: its own
+native-image driver processes the arguments (--dry-run), and this script runs the native builder with
+the result. See README.md.
+
+Environment:
+  GRAALVM_HOME          the GraalVM the plug-in was packaged for (default: the path recorded then)
+  NATIVE_IMAGE_CREMA_VERBOSE=1     print the command of the native builder
+  NATIVE_IMAGE_CREMA_ANY_GRAALVM=1 do not check the version of the GraalVM
+  NATIVE_IMAGE_CREMA_FALLBACK=1    use the GraalVM's native-image if the Java version does not match
+"""
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+PLUGIN = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(PLUGIN, 'lib'))
+sys.dont_write_bytecode = True
+import shade  # noqa: E402
+from identity import identity, java_version  # noqa: E402
+
+relocate = shade.relocate_str
+
+
+def fail(message):
+    sys.exit('native-image-crema: ' + message)
+
+
+def jars(directory):
+    d = os.path.join(PLUGIN, directory)
+    return [os.path.join(d, j) for j in sorted(os.listdir(d)) if j.endswith('.jar')]
+
+
+def relocated_jar(path):
+    """The plug-in's relocated copy of a jar of the GraalVM, or None for any other path."""
+    if not os.path.realpath(path).startswith(os.path.realpath(GRAALVM) + os.sep):
+        return None
+    for d in ('guestjars', 'jars'):
+        candidate = os.path.join(PLUGIN, d, os.path.basename(path))
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+API = re.compile(rb'org[/.]graalvm[/.](nativeimage|word)|com[/.]oracle[/.]svm[/.]')
+
+
+def uses_native_image_api(path):
+    if os.path.isdir(path):
+        files = (os.path.join(r, f) for r, _, fs in os.walk(path) for f in fs)
+        return any(API.search(open(f, 'rb').read()) for f in files if f.endswith('.class') or 'META-INF' in f)
+    if not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as z:
+        return any(API.search(z.read(n)) for n in z.namelist() if n.endswith('.class') or n.startswith('META-INF/'))
+
+
+def application_path(value, tmp):
+    """Application code that uses the Native Image API must use the builder's relocated copy of it."""
+    result = []
+    for i, entry in enumerate(p for p in value.split(os.pathsep) if p):
+        replacement = relocated_jar(entry)
+        if replacement is None and os.path.exists(entry) and uses_native_image_api(entry):
+            out = os.path.join(tmp, str(i))
+            subprocess.run([sys.executable, os.path.join(PLUGIN, 'lib', 'shade.py'), '--keep-native-image', out, entry],
+                           check=True, stdout=subprocess.DEVNULL, env={**os.environ, 'JAVA_HOME': GRAALVM})
+            replacement = os.path.join(out, os.listdir(out)[0])
+        result.append(replacement or entry)
+    return os.pathsep.join(result)
+
+
+def builder_command(tokens, tmp):
+    properties, heap, arguments, i = [], [], [], 1
+    while i < len(tokens):
+        t = tokens[i]
+        if t in ('--module', '-m'):
+            i += 2
+            break
+        if t in ('--module-path', '-p', '--add-modules', '-cp', '--class-path'):
+            i += 2
+            continue
+        if t.startswith('-Dcom.oracle.svm.provided='):
+            paths = t.split('=', 1)[1].split(os.pathsep)
+            properties.append('-Dtn.com.oracle.svm.provided=' + os.pathsep.join(relocated_jar(p) or p for p in paths))
+        elif t.startswith('-D') and not t.startswith('-Djava.system.class.loader='):
+            properties.append('-D' + relocate(t[2:]))
+        elif re.match(r'-X(mx|ms|mn|ss)', t) or re.match(r'-XX:(MaxRAM|MaxRAMPercentage|InitialRAMPercentage|MinRAMPercentage|GCTimeRatio)=', t):
+            heap.append(t)
+        i += 1
+    else:
+        fail('unexpected output of native-image --dry-run')
+    application = []
+    while i < len(tokens):
+        t = tokens[i]
+        if t == ']':
+            break
+        if t.startswith('-keepalive'):
+            i += 2
+            continue
+        if t in ('-imagecp', '-imagemp'):
+            value = application_path(tokens[i + 1], os.path.join(tmp, t[1:]))
+            application += value.split(os.pathsep)
+            arguments += [t, value]
+            i += 2
+            continue
+        t = t.replace(os.path.join(GRAALVM, 'lib', 'svm', 'clibraries'), os.path.join(PLUGIN, 'clibraries'))
+        arguments.append(t if t.startswith('/') else relocate(t))
+        i += 1
+    arguments.append('-H:CheckBootModuleDependencies@driver=0')
+    arguments.append('-H:EnableNativeAccess@driver=tn.org.graalvm.nativeimage.builder')
+    builder = jars('jars')
+    return [os.path.join(PLUGIN, 'bin', 'tnbuilder'), *heap,
+            '-Djdk.module.path=' + os.pathsep.join(builder),
+            '-Dtncrema.classpath=' + os.pathsep.join([p for p in builder + [os.path.join(PLUGIN, 'generated')] + application if os.path.exists(p)]),
+            '-Djava.home=' + os.path.join(PLUGIN, 'jdk'), *properties, *arguments]
+
+
+def main():
+    global GRAALVM
+    with open(os.path.join(PLUGIN, 'graalvm.txt')) as f:
+        packaged_home, packaged_identity, packaged_version = f.read().splitlines()[:3]
+    GRAALVM = os.path.realpath(os.environ.get('GRAALVM_HOME') or packaged_home)
+    driver = os.path.join(GRAALVM, 'bin', 'native-image')
+    if not os.path.exists(driver):
+        fail(f'no native-image in {GRAALVM}. Set GRAALVM_HOME.')
+    if identity(GRAALVM) != packaged_identity and os.environ.get('NATIVE_IMAGE_CREMA_ANY_GRAALVM') != '1':
+        version = java_version(GRAALVM)
+        if version == packaged_version:
+            print(f'native-image-crema: the program gets the open-source JDK of the plug-in, not the JDK of {GRAALVM}', file=sys.stderr)
+        elif os.environ.get('NATIVE_IMAGE_CREMA_FALLBACK') == '1':
+            print(f'native-image-crema: needs Java {packaged_version}, not {version}: using native-image', file=sys.stderr)
+            os.execv(driver, [driver] + sys.argv[1:])
+        else:
+            fail(f'this plug-in needs a GraalVM with Java {packaged_version}, but {GRAALVM} has {version}. See README.md.')
+    dry = subprocess.run([driver, '--verbose', '--dry-run'] + sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    java = GRAALVM + '/bin/java'
+    start = dry.stdout.find('\n' + java)
+    if dry.returncode != 0 or start < 0:
+        sys.stdout.write(dry.stdout)
+        if not dry.stdout:
+            fail('native-image --dry-run printed no command')
+        sys.exit(dry.returncode)
+    tmp = tempfile.mkdtemp(prefix='native-image-crema-')
+    try:
+        command = builder_command(shlex.split(dry.stdout[start:].replace('\\\n', ' ')), tmp)
+        if os.environ.get('NATIVE_IMAGE_CREMA_VERBOSE') == '1':
+            print(shlex.join(command), file=sys.stderr)
+        code = subprocess.run(command, check=False).returncode
+        sys.exit(code if code >= 0 else 128 - code)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    main()

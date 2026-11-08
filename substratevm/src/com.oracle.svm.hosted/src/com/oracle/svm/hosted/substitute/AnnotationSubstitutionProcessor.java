@@ -423,6 +423,7 @@ public class AnnotationSubstitutionProcessor extends SubstitutionProcessor {
     }
 
     protected void handleClass(ResolvedJavaType annotatedType) {
+        com.oracle.graal.pointsto.infrastructure.NativeHostSupport.typeUsed(annotatedType);
         guarantee(Modifier.isFinal(annotatedType.getModifiers()) || annotatedType.isInterface(), "Annotated class must be final: %s", annotatedType);
         guarantee(annotatedType.isInterface() || annotatedType.getSuperclass().equals(guestAccess.elements.java_lang_Object), "Annotated class must inherit directly from Object: %s", annotatedType);
         guarantee(JVMCIReflectionUtil.getDeclaringType(annotatedType) == null || Modifier.isStatic(JVMCIReflectionUtil.getJavaLanguageModifiers(annotatedType)),
@@ -443,6 +444,7 @@ public class AnnotationSubstitutionProcessor extends SubstitutionProcessor {
         if (originalType == null) {
             return;
         }
+        com.oracle.graal.pointsto.infrastructure.NativeHostSupport.typeUsed(originalType);
 
         /*
          * The annotatedClass is never used directly, i.e., never wrapped in an AnalysisType. So we

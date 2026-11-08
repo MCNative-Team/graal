@@ -33,8 +33,8 @@ import com.oracle.svm.graal.meta.SubstrateMetaAccess;
 import com.oracle.svm.graal.meta.SubstrateType;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.metadata.CremaMethodAccess;
-import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
+import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -75,17 +75,17 @@ public final class RistrettoMetaAccess extends SubstrateMetaAccess {
 
     @Override
     public ResolvedJavaField lookupJavaField(Field reflectionField) {
-        InterpreterResolvedJavaType iType = (InterpreterResolvedJavaType) DynamicHubUtils.getInterpreterType(DynamicHub.fromClass(reflectionField.getDeclaringClass()));
+        InterpreterResolvedObjectType iType = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(DynamicHub.fromClass(reflectionField.getDeclaringClass()));
         if (Modifier.isStatic(reflectionField.getModifiers())) {
-            for (var iField : iType.getStaticFields()) {
+            for (var iField : iType.getAllStaticFields()) {
                 if (iField.getName().equals(reflectionField.getName())) {
-                    return RistrettoField.getOrCreate((InterpreterResolvedJavaField) iField);
+                    return RistrettoField.getOrCreate(iField);
                 }
             }
         } else {
-            for (var iField : iType.getInstanceFields(true)) {
+            for (var iField : iType.getAllInstanceFields(true)) {
                 if (iField.getName().equals(reflectionField.getName())) {
-                    return RistrettoField.getOrCreate((InterpreterResolvedJavaField) iField);
+                    return RistrettoField.getOrCreate(iField);
                 }
             }
         }

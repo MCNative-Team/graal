@@ -44,6 +44,7 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
 
+import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.jdk.localization.bundles.DelayedBundle;
 import com.oracle.svm.core.jdk.localization.bundles.ExtractedBundle;
@@ -105,9 +106,21 @@ public class BundleContentSubstitutedLocalizationSupport extends LocalizationSup
 
     private final Set<String> existingBundles = ConcurrentHashMap.newKeySet();
 
-    public BundleContentSubstitutedLocalizationSupport(EconomicSet<Locale> locales, ForkJoinPool pool) {
+    @Platforms(Platform.HOSTED_ONLY.class)//
+    private final boolean includesAllLocales;
+
+    public BundleContentSubstitutedLocalizationSupport(EconomicSet<Locale> locales, boolean includesAllLocales, ForkJoinPool pool) {
         super(locales);
+        this.includesAllLocales = includesAllLocales;
         this.pool = pool;
+    }
+
+    @Fold
+    public static boolean supportsRuntimeLoadedJDKBundles() {
+        if (!RuntimeClassLoading.isSupported()) {
+            return false;
+        }
+        return ImageLayerBuildingSupport.buildingImageLayer() || !ImageSingletons.lookup(BundleContentSubstitutedLocalizationSupport.class).includesAllLocales;
     }
 
     @Fold

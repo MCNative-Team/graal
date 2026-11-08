@@ -116,6 +116,16 @@ public class PointsToAnalysisField extends AnalysisField {
         return sinkFlow;
     }
 
+    public void injectUnknownFieldValue() {
+        if (getStorageKind().isObject()) {
+            AnalysisType type = initialFlow.getDeclaredType();
+            if (type.isArray() || (type.isInstanceClass() && !Modifier.isAbstract(type.getModifiers()))) {
+                type.registerAsInstantiated("Unknown value of field " + this);
+            }
+        }
+        injectConservativeFieldValues();
+    }
+
     @Override
     public void injectConservativeFieldValues() {
         if (getStorageKind().isObject()) {

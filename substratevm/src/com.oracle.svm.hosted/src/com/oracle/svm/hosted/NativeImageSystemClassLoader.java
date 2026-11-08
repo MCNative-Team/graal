@@ -79,9 +79,20 @@ public final class NativeImageSystemClassLoader extends SecureClassLoader {
         if (loader instanceof NativeImageSystemClassLoader) {
             return ((NativeImageSystemClassLoader) loader);
         }
+        if (builderIsNativeImage()) {
+            return Detached.INSTANCE;
+        }
 
         throw UserError.abort("NativeImageSystemClassLoader is not the default system class loader. This might create problems when using reflection during class initialization at build-time." +
                         "To fix this error add -Djava.system.class.loader=%s", NativeImageSystemClassLoader.class.getName());
+    }
+
+    public static boolean builderIsNativeImage() {
+        return "Substrate VM".equals(System.getProperty("java.vm.name"));
+    }
+
+    private static final class Detached {
+        static final NativeImageSystemClassLoader INSTANCE = new NativeImageSystemClassLoader(ClassLoader.getSystemClassLoader());
     }
 
     public void setNativeImageClassLoader(ClassLoader nativeImageClassLoader) {

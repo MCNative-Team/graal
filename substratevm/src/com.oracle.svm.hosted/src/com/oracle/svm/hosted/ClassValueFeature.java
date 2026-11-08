@@ -56,11 +56,14 @@ public final class ClassValueFeature implements InternalFeature {
         access.registerObjectReachabilityHandler(obj -> values.computeIfAbsent(obj, _ -> new ConcurrentHashMap<>()), ClassValue.class);
     }
 
-    private static final java.lang.reflect.Field IDENTITY = ReflectionUtil.lookupField(ClassValue.class, "identity");
-    private static final java.lang.reflect.Field CLASS_VALUE_MAP = ReflectionUtil.lookupField(Class.class, "classValueMap");
+    private static final java.lang.reflect.Field IDENTITY = ReflectionUtil.lookupField(true, ClassValue.class, "identity");
+    private static final java.lang.reflect.Field CLASS_VALUE_MAP = ReflectionUtil.lookupField(true, Class.class, "classValueMap");
 
     @Override
     public void duringAnalysis(DuringAnalysisAccess access) {
+        if (IDENTITY == null || CLASS_VALUE_MAP == null) {
+            return;
+        }
         /*
          * Checking all ClassValues to see if there is anything stored in the hosted environment
          * which needs to be patched into the substrate world.

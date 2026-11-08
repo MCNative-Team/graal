@@ -43,6 +43,7 @@ import com.oracle.svm.graal.GraalCompilerSupport;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.DuringAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
+import com.oracle.svm.hosted.NativeImageOptions;
 import com.oracle.svm.hosted.ameta.FieldValueInterceptionSupport;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -220,7 +221,11 @@ public class FieldsOffsetsFeature implements Feature {
 
     @Override
     public void afterCompilation(AfterCompilationAccess access) {
-        access.registerAsImmutable(GraalCompilerSupport.get().nodeClasses.getValues(), _ -> true);
+        if (NativeImageOptions.SelfHostedBuilderPackages.getValue().values().isEmpty()) {
+            access.registerAsImmutable(GraalCompilerSupport.get().nodeClasses.getValues(), _ -> true);
+        } else {
+            access.registerAsImmutable(GraalCompilerSupport.get().nodeClasses.getValues(), o -> !(o instanceof NodeClass));
+        }
         access.registerAsImmutable(GraalCompilerSupport.get().instructionClasses.getValues(), _ -> true);
     }
 }

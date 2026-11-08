@@ -172,6 +172,14 @@ final class StandaloneVMAccessSupport {
             }
         }
         if (selected == null) {
+            for (VMAccess.Builder builder : ServiceLoader.load(VMAccess.Builder.class)) {
+                if (requestedAccessName.equals(builder.getVMAccessName())) {
+                    selected = builder;
+                    break;
+                }
+            }
+        }
+        if (selected == null) {
             AnalysisError.shouldNotReachHere("No VMAccess.Builder service found with name " +
                             requestedAccessName + ". Found: " +
                             loader.stream().map(provider -> provider.get().getVMAccessName()).collect(Collectors.joining(", ")));
