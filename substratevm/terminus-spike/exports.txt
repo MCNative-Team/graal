@@ -576,3 +576,5 @@
 --add-exports=org.graalvm.nativeimage.guest.staging/com.oracle.svm.guest.staging.core.posix.linux=ALL-UNNAMED
 --add-exports=org.graalvm.nativeimage.guest.staging/com.oracle.svm.guest.staging.core.posix.pthread=ALL-UNNAMED
 --add-exports=org.graalvm.nativeimage.jvmci.guest.staging/com.oracle.svm.jvmci.guest.staging=ALL-UNNAMED
+--add-exports=org.graalvm.nativeimage.foreign/com.oracle.svm.core.foreign=ALL-UNNAMED
+--add-exports=java.base/jdk.internal.foreign.abi=ALL-UNNAMED

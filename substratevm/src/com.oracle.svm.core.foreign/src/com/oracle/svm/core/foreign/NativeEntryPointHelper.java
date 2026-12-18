@@ -28,6 +28,7 @@ package com.oracle.svm.core.foreign;
 import java.lang.invoke.MethodType;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Function;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -48,6 +49,31 @@ import jdk.vm.ci.meta.JavaConstant;
 public final class NativeEntryPointHelper {
 
     /**
+     * The arguments that a {@link NativeEntryPoint} was made with (see
+     * {@code NativeEntryPoint.make}), without the ABI descriptor.
+     */
+    public record EntryPointArguments(VMStorage[] argMoves, VMStorage[] returnMoves, MethodType methodType, boolean needsReturnBuffer, int capturedStateMask, boolean needsTransition,
+                    boolean allowHeapAccess) {
+    }
+
+    private static Function<JavaConstant, EntryPointArguments> entryPointArgumentsSource;
+
+    /**
+     * Installs a source for the arguments of entry points that are not in {@code NEP_CACHE}. An
+     * image builder that is itself a native image needs one: its {@link NativeEntryPoint} is
+     * substituted and has no such cache. The source returns {@code null} for entry points it does
+     * not know.
+     */
+    public static void setEntryPointArgumentsSource(Function<JavaConstant, EntryPointArguments> source) {
+        entryPointArgumentsSource = source;
+    }
+
+    private static EntryPointArguments entryPointArgumentsFromSource(JavaConstant nativeEntryPointConstant) {
+        Function<JavaConstant, EntryPointArguments> source = entryPointArgumentsSource;
+        return source == null ? null : source.apply(nativeEntryPointConstant);
+    }
+
+    /**
      * Extracts the information (i.e. {@link NativeEntryPointInfo}) required to create the given
      * {@link NativeEntryPoint}. This leverages the NativeEntryPoint cache (static field
      * {@code NEP_CACHE}) which stores this information as key. Unfortunately, since the cache is
@@ -58,6 +84,11 @@ public final class NativeEntryPointHelper {
      *         create the {@link NativeEntryPoint}.
      */
     public static NativeEntryPointInfo extractNativeEntryPointInfo(JavaConstant nativeEntryPointConstant) {
+        EntryPointArguments arguments = entryPointArgumentsFromSource(nativeEntryPointConstant);
+        if (arguments != null) {
+            return NativeEntryPointInfo.make(arguments.argMoves(), arguments.returnMoves(), arguments.methodType(), arguments.needsReturnBuffer(), arguments.capturedStateMask(),
+                            arguments.needsTransition(), arguments.allowHeapAccess());
+        }
         JavaConstant cacheKeyConstant = findCacheKey(nativeEntryPointConstant);
 
         /*
@@ -112,6 +143,19 @@ public final class NativeEntryPointHelper {
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the captured state mask of the given {@link NativeEntryPoint}, or {@code null} if it
+     * cannot be found.
+     */
+    static Integer extractCapturedStateMask(JavaConstant nativeEntryPointConstant) {
+        EntryPointArguments arguments = entryPointArgumentsFromSource(nativeEntryPointConstant);
+        if (arguments != null) {
+            return arguments.capturedStateMask();
+        }
+        JavaConstant cacheKeyConstant = findCacheKey(nativeEntryPointConstant);
+        return cacheKeyConstant == null ? null : readCapturedStateMask(cacheKeyConstant);
     }
 
     static int readCapturedStateMask(JavaConstant cacheKeyConstant) {

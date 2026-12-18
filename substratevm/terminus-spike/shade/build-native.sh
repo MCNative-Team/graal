@@ -21,13 +21,13 @@ print(' '.join('-H:Preserve=package=' + p for p in sorted(pkgs)))
 PY
 ))
 OUTER=$W/outer-classes; rm -rf $OUTER; mkdir -p $OUTER
-SVMCP=$(cd $D/substratevm && ~/mx/mx classpath SVM 2>/dev/null | tail -1)
+SVMCP=$(cd $D/substratevm && ~/mx/mx classpath SVM_FOREIGN 2>/dev/null | tail -1)
 TNCP=${(j/:/)$(echo $W/jars/*.jar)}
 EXPORTS=(${(f)"$(cat ${0:A:h:h}/exports.txt)"})
 $JAVA_HOME/bin/javac -nowarn -d $OUTER -cp "$SVMCP:$TNCP" --add-modules jdk.internal.vm.ci \
   --add-exports jdk.internal.vm.ci/jdk.vm.ci.hotspot=ALL-UNNAMED --add-exports jdk.internal.vm.ci/jdk.vm.ci.runtime=ALL-UNNAMED \
   --add-exports jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED --add-exports jdk.internal.vm.ci/jdk.vm.ci.code=ALL-UNNAMED \
-  --add-exports jdk.internal.vm.ci/jdk.vm.ci.meta.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED \
+  --add-exports jdk.internal.vm.ci/jdk.vm.ci.meta.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.foreign.abi=ALL-UNNAMED \
   ${0:A:h:h}/src-tn/tncrema/*.java || exit 1
 python3 ${0:A:h}/tnexports.py $JAVA_HOME $W/jars/*.jar > $W/tnexports.txt
 TNEXPORTS=(${(f)"$(cat $W/tnexports.txt)"})
