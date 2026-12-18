@@ -8,6 +8,7 @@ public final class Main {
     public static void main(String[] args) {
         com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType.setListedFields(CLASS_FILES::declaredInClassFile);
         HostVMAccessBuilder.setNativeHost(new CremaNativeHost());
+        ForeignEntryPoints.install();
         com.oracle.svm.interpreter.metadata.InterpreterAnnotated.setAnnotationsSource(CLASS_FILES);
         com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField.setConstantValueSource(CLASS_FILES::constantValue);
         ClassFileCode classFileCode = new ClassFileCode(CLASS_FILES);

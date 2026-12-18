@@ -33,6 +33,7 @@ import org.graalvm.nativeimage.c.function.CFunctionPointer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport;
+import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.internal.foreign.abi.ABIDescriptor;
@@ -122,10 +123,25 @@ public final class NativeEntryPointInfo {
         if (downcallStubPointer.isNull()) {
             // crema case
             return new Target_jdk_internal_foreign_abi_NativeEntryPoint(info.methodType(), Word.nullPointer(), Word.nullPointer(), capturedStateMask,
-                            foreignFunctionsRuntime.createInterpreterDowncallPlan(info));
+                            foreignFunctionsRuntime.createInterpreterDowncallPlan(info), info);
         }
         return new Target_jdk_internal_foreign_abi_NativeEntryPoint(info.methodType(), downcallStubPointer, foreignFunctionsRuntime.getDowncallStubInvokerPointer(methodType),
-                        capturedStateMask, null);
+                        capturedStateMask, null, info);
+    }
+
+    /**
+     * Returns the information that the given {@code NativeEntryPoint} of this image was made from,
+     * or {@code null} if it was made by the image builder.
+     */
+    public static NativeEntryPointInfo ofEntryPoint(Object nativeEntryPoint) {
+        return SubstrateUtil.cast(nativeEntryPoint, Target_jdk_internal_foreign_abi_NativeEntryPoint.class).nativeEntryPointInfo;
+    }
+
+    /**
+     * Returns the captured state mask of the given {@code NativeEntryPoint} of this image.
+     */
+    public static int captureMaskOfEntryPoint(Object nativeEntryPoint) {
+        return SubstrateUtil.cast(nativeEntryPoint, Target_jdk_internal_foreign_abi_NativeEntryPoint.class).captureMask;
     }
 
     public MethodType methodType() {
