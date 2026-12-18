@@ -73,13 +73,24 @@ public final class Target_jdk_internal_foreign_abi_NativeEntryPoint {
     @RecomputeFieldValue(isFinal = true, kind = RecomputeFieldValue.Kind.Reset) //
     final ForeignDowncallPlan interpreterDowncallPlan;
 
+    /**
+     * The information this entry point was made from. {@code NEP_CACHE} holds it on HotSpot, but
+     * this substitution has no such cache. An image builder that is itself a native image reads it
+     * through {@link NativeEntryPointInfo#ofEntryPoint} for entry points that the image build
+     * creates.
+     */
+    @Inject //
+    @RecomputeFieldValue(isFinal = true, kind = RecomputeFieldValue.Kind.Reset) //
+    final NativeEntryPointInfo nativeEntryPointInfo;
+
     Target_jdk_internal_foreign_abi_NativeEntryPoint(MethodType methodType, CFunctionPointer downcallStubPointer, CFunctionPointer downcallInvokerPointer, int captureMask,
-                    ForeignDowncallPlan interpreterDowncallPlan) {
+                    ForeignDowncallPlan interpreterDowncallPlan, NativeEntryPointInfo nativeEntryPointInfo) {
         this.methodType = methodType;
         this.downcallStubPointer = downcallStubPointer;
         this.downcallInvokerPointer = downcallInvokerPointer;
         this.captureMask = captureMask;
         this.interpreterDowncallPlan = interpreterDowncallPlan;
+        this.nativeEntryPointInfo = nativeEntryPointInfo;
     }
 
     @Substitute
@@ -175,9 +186,9 @@ public final class Target_jdk_internal_foreign_abi_NativeEntryPoint {
         public Object transform(Object receiver, Object originalValue) {
             assert receiver.getClass() == NativeEntryPoint.class;
             JavaConstant nativeEntryPoint = GuestAccess.get().getSnippetReflection().forObject(receiver);
-            JavaConstant cacheKeyConstant = NativeEntryPointHelper.findCacheKey(nativeEntryPoint);
-            VMError.guarantee(cacheKeyConstant != null, "Cannot extract capture mask for NativeEntryPoint because it is not in NEP_CACHE");
-            return NativeEntryPointHelper.readCapturedStateMask(cacheKeyConstant);
+            Integer capturedStateMask = NativeEntryPointHelper.extractCapturedStateMask(nativeEntryPoint);
+            VMError.guarantee(capturedStateMask != null, "Cannot extract capture mask for NativeEntryPoint because it is not in NEP_CACHE");
+            return capturedStateMask;
         }
     }
 }
