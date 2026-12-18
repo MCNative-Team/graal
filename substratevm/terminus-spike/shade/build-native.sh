@@ -48,7 +48,7 @@ exec ~/mx/mx -p $D/substratevm native-image -J-Djdk.invoke.LambdaMetafactory.dum
   $(cat $W/jdkexports.txt) \
   $(python3 -c "import shlex,sys; print(' '.join(t for t in shlex.split(open(sys.argv[1]).read()) if t.startswith(('--add-exports=', '--add-opens=', '--add-reads='))))" $W/cmd.txt) \
   --exclude-config "^$W/jars/" 'META-INF/native-image/.*' \
-  -H:+UnlockExperimentalVMOptions -H:+RuntimeClassLoading -H:+AllowJRTFileSystem \
+  -H:+UnlockExperimentalVMOptions -H:+RuntimeClassLoading -H:+AllowJRTFileSystem -H:MaxMetaspaceSize=134217728 \
   "-H:ServiceLoaderFeatureExcludeServices=jdk.vm.ci.services.JVMCIServiceLocator,jdk.vm.ci.hotspot.HotSpotJVMCIBackendFactory,jdk.vm.ci.services.JVMCIPermission,jdk.graal.compiler.options.OptionDescriptors,$UNUSED_SERVICES" \
   $SIZE $LOCALIZATION \
   -H:-AOTTrivialInline \
