@@ -53,7 +53,7 @@ public class SubstrateCutoffNode extends CutoffNode {
          * node count, because it's already parsed anyway.
          */
         assert targetMethod instanceof HostedMethod;
-        costEstimate = ((HostedMethod) targetMethod).compilationInfo.getCompilationGraph().getNodeCount();
+        costEstimate = ((HostedMethod) targetMethod).compilationInfo.getCompilationGraphNodeCount();
     }
 
     @Override

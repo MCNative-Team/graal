@@ -50,6 +50,7 @@ script. This has not been tested.
 | `NATIVE_IMAGE_CREMA_FALLBACK=1` | Run the normal `native-image` if the Java version does not match, instead of stopping. It does not retry failed builds. |
 | `NATIVE_IMAGE_CREMA_ANY_GRAALVM=1` | Skip the version check. |
 | `NATIVE_IMAGE_CREMA_VERBOSE=1` | Print the command of the native builder. |
+| `NATIVE_IMAGE_CREMA_BUILDER_OPTIONS` | Extra options for the native builder process, such as `-XX:+PrintGC` or `-Xlog:gc`. They are passed unchanged; `-J` options other than heap size are dropped. |
 
 ### With an Oracle GraalVM
 

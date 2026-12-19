@@ -6,6 +6,13 @@ public final class Main {
     static final ClassFileAnnotations CLASS_FILES = new ClassFileAnnotations();
 
     public static void main(String[] args) {
+        if (!"false".equals(System.getProperty("tncrema.monitorDeflation"))) {
+            /*
+             * The analysis locks the bins of millions of ConcurrentHashMaps, and each keeps its
+             * monitor for life without deflation: millions of objects, hundreds of MiB.
+             */
+            com.oracle.svm.core.monitor.MultiThreadedMonitorSupport.startIdleMonitorDeflation(2000, 500_000);
+        }
         com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType.setListedFields(CLASS_FILES::declaredInClassFile);
         HostVMAccessBuilder.setNativeHost(new CremaNativeHost());
         ForeignEntryPoints.install();

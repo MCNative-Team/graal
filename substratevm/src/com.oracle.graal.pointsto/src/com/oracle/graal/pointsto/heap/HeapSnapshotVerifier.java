@@ -126,6 +126,8 @@ public class HeapSnapshotVerifier {
             throw new RuntimeException(e);
         }
         executor.shutdown();
+        /* The set holds every scanned constant: keep it only while verifying, not until the next run. */
+        scannedObjects = new ReusableSet();
         if (heapPatched) {
             info("Heap verification patched the heap snapshot.");
         } else {
