@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,52 @@ def fail(message):
 def jars(directory):
     d = os.path.join(PLUGIN, directory)
     return [os.path.join(d, j) for j in sorted(os.listdir(d)) if j.endswith('.jar')]
+
+
+def module_name(jar):
+    """The name of the module a jar declares in its module-info.class, or None."""
+    try:
+        with zipfile.ZipFile(jar) as z:
+            data = z.read('module-info.class')
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return None
+    pos, pool, i = 10, {}, 1
+    count = struct.unpack_from('>H', data, 8)[0]
+    while i < count:
+        tag = data[pos]
+        if tag == 1:
+            n = struct.unpack_from('>H', data, pos + 1)[0]
+            pool[i] = data[pos + 3:pos + 3 + n].decode('utf-8', 'replace')
+            pos += 3 + n
+        elif tag in (7, 8, 16, 19, 20):
+            pool[i] = struct.unpack_from('>H', data, pos + 1)[0]
+            pos += 3
+        elif tag == 15:
+            pos += 4
+        elif tag in (5, 6):
+            pos += 9
+            i += 1
+        else:
+            pos += 5
+        i += 1
+    pos += 6
+    pos += 2 + 2 * struct.unpack_from('>H', data, pos)[0]  # interfaces
+    for _ in range(2):  # fields and methods, which module-info does not have
+        members = struct.unpack_from('>H', data, pos)[0]
+        pos += 2
+        for _ in range(members):
+            attributes = struct.unpack_from('>H', data, pos + 6)[0]
+            pos += 8
+            for _ in range(attributes):
+                pos += 6 + struct.unpack_from('>I', data, pos + 2)[0]
+    attributes = struct.unpack_from('>H', data, pos)[0]
+    pos += 2
+    for _ in range(attributes):
+        name, length = struct.unpack_from('>HI', data, pos)
+        if pool.get(name) == 'Module':
+            return pool.get(pool.get(struct.unpack_from('>H', data, pos + 6)[0]))
+        pos += 6 + length
+    return None
 
 
 def relocated_jar(path):
@@ -114,8 +161,11 @@ def builder_command(tokens, tmp):
         arguments.append(t if t.startswith('/') else relocate(t))
         i += 1
     arguments.append('-H:CheckBootModuleDependencies@driver=0')
-    arguments.append('-H:EnableNativeAccess@driver=tn.org.graalvm.nativeimage.builder')
     builder = jars('jars')
+    # Like the native-image driver, allow native access for all modules of the builder: the image
+    # contains some of them, such as the foreign function support.
+    modules = sorted({m for m in map(module_name, builder) if m} | {'tn.org.graalvm.nativeimage.builder'})
+    arguments.append('-H:EnableNativeAccess@driver=' + ','.join(modules))
     return [os.path.join(PLUGIN, 'bin', 'tnbuilder'), *heap,
             '-Djdk.module.path=' + os.pathsep.join(builder),
             '-Dtncrema.classpath=' + os.pathsep.join([p for p in builder + [os.path.join(PLUGIN, 'generated')] + application if os.path.exists(p)]),
