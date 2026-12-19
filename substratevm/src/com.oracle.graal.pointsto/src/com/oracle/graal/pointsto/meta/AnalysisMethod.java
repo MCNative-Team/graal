@@ -475,6 +475,8 @@ public abstract class AnalysisMethod extends AnalysisElement implements WrappedJ
     }
 
     public void cleanupAfterAnalysis() {
+        cleanupNotificationsAfterAnalysis();
+        implementationInvokedNotifications = null;
         GraphCacheEntry graphCacheEntry = parsedGraphCacheState.get();
         if (graphCacheEntry != GraphCacheEntry.CLEARED) {
             parsedGraphCacheState.set(GraphCacheEntry.CLEARED);
@@ -1432,6 +1434,23 @@ public abstract class AnalysisMethod extends AnalysisElement implements WrappedJ
 
     public EncodedGraph getAnalyzedGraph() {
         return analyzedGraph;
+    }
+
+    /**
+     * Passes every encoded graph this method currently retains to {@code consumer}: the parsed
+     * graphs of each {@link Stage} still in the graph cache, then the analyzed graph. Stages can
+     * share one graph, so the same graph can be passed more than once. Used for memory reports.
+     */
+    public void forEachRetainedGraph(Consumer<EncodedGraph> parsedConsumer, Consumer<EncodedGraph> analyzedConsumer) {
+        GraphCacheEntry entry = parsedGraphCacheState.get();
+        for (Stage stage : Stage.values()) {
+            if (entry.get(stage) instanceof AnalysisParsedGraph parsed && parsed.getEncodedGraph() != null) {
+                parsedConsumer.accept(parsed.getEncodedGraph());
+            }
+        }
+        if (analyzedGraph != null) {
+            analyzedConsumer.accept(analyzedGraph);
+        }
     }
 
     @Override

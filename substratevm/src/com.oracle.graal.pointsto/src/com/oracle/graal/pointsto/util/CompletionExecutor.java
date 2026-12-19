@@ -188,6 +188,16 @@ public class CompletionExecutor {
         postedBeforeStart = null;
     }
 
+    /**
+     * Drops the operations posted since the last {@link #init}. Used when no further start will run
+     * them, such as flow updates posted after the analysis finished: they would otherwise keep their
+     * whole type-flow graph alive.
+     */
+    public void discardPostedBeforeStart() {
+        assert isBeforeStart() : state.get();
+        postedBeforeStart = Collections.synchronizedList(new ArrayList<>());
+    }
+
     private void setState(State newState) {
         state.set(newState);
     }

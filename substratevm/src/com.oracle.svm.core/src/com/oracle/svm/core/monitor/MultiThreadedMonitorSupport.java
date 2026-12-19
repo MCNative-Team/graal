@@ -43,8 +43,12 @@ import org.graalvm.word.impl.BarrieredAccess;
 
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
+import com.oracle.svm.guest.staging.core.heap.Heap;
+import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
+import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.core.WeakIdentityHashMap;
+import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.jfr.JfrTicks;
@@ -53,6 +57,7 @@ import com.oracle.svm.core.monitor.JavaMonitorQueuedSynchronizer.JavaMonitorCond
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.thread.JavaThreads;
+import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.guest.staging.core.thread.ThreadStatus;
 import com.oracle.svm.core.thread.VMOperationControl;
 import com.oracle.svm.shared.AlwaysInline;
@@ -265,8 +270,10 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
 
     protected void monitorEnterImpl(Object obj, MonitorInflationCause cause) {
         if (probability(SLOW_PATH_PROBABILITY, !tryInflatedMonitorEnter(obj, getMonitorOffset(obj)))) {
-            JavaMonitor lockObject = getOrCreateMonitor(obj, cause);
-            lockObject.monitorEnter(obj);
+            /* Retry when the monitor we found was deflated in the meantime. */
+            while (!getOrCreateMonitor(obj, cause).monitorEnter(obj)) {
+                Thread.onSpinWait();
+            }
         }
     }
 
@@ -342,8 +349,14 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
 
     private void slowPathMonitorExit0(Object obj, int status) {
         if (status == JavaMonitor.FastMonitorExitStatus.MUST_SIGNAL_SUCCESSOR) {
+            /*
+             * The monitor is unlocked by now, so it may have been deflated and replaced. Signalling
+             * a replacement is a harmless spurious wakeup, and a deflated monitor had no queue.
+             */
             Object existingMonitor = BarrieredAccess.readObject(obj, getMonitorOffset(obj));
-            ((JavaMonitor) existingMonitor).signalReleaseSuccessor();
+            if (existingMonitor != null) {
+                ((JavaMonitor) existingMonitor).signalReleaseSuccessor();
+            }
         } else if (status == JavaMonitor.FastMonitorExitStatus.USE_SLOW_PATH) {
             /*
              * Monitor inflation cannot happen here because Graal enforces structured locking and
@@ -550,6 +563,7 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
         /* Atomically put a new lock in place of the null at the monitorOffset. */
         JavaMonitor newMonitor = newMonitorLock();
         if (UNSAFE.compareAndSetReference(obj, monitorOffset, null, newMonitor)) {
+            inflatedSinceDeflation++;
             JavaMonitorInflateEvent.emit(obj, startTicks, cause);
             return newMonitor;
         }
@@ -589,6 +603,88 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
 
     protected JavaMonitor newMonitorLock() {
         return new JavaMonitor();
+    }
+
+    /*
+     * Deflation. A monitor stays in its object's slot for the object's whole life, so a program that
+     * locks many long-lived objects (such as the bins of large ConcurrentHashMaps) keeps one
+     * JavaMonitor per object. Deflation removes idle monitors from their objects at a safepoint: a
+     * monitor is first marked JavaMonitor.DEFLATED, which no thread can lock, and then its slot is
+     * cleared. Threads that still hold a reference to it retry with the object's current monitor,
+     * so only the monitor in the slot can ever be owned. Monitors in the additionalMonitors map are
+     * not deflated.
+     */
+
+    /** Monitors installed into object slots since the last deflation; racy, only a heuristic. */
+    private long inflatedSinceDeflation;
+    private volatile long deflatedTotal;
+
+    /**
+     * Starts a daemon thread that deflates idle monitors every {@code checkIntervalMillis} once at
+     * least {@code inflationThreshold} monitors were created since the previous deflation.
+     */
+    public static void startIdleMonitorDeflation(long checkIntervalMillis, long inflationThreshold) {
+        MultiThreadedMonitorSupport support = (MultiThreadedMonitorSupport) singleton();
+        Thread thread = new Thread(() -> {
+            for (;;) {
+                try {
+                    Thread.sleep(checkIntervalMillis);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (support.inflatedSinceDeflation >= inflationThreshold) {
+                    support.deflateIdleMonitors();
+                }
+            }
+        }, "Monitor deflation");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** Returns the number of monitors deflated by {@link #deflateIdleMonitors} so far. */
+    public static long getDeflatedMonitorCount() {
+        return ((MultiThreadedMonitorSupport) singleton()).deflatedTotal;
+    }
+
+    /** Deflates all idle monitors in object slots and returns how many were deflated. */
+    public long deflateIdleMonitors() {
+        inflatedSinceDeflation = 0;
+        DeflateIdleMonitorsOperation operation = new DeflateIdleMonitorsOperation();
+        operation.enqueue();
+        deflatedTotal += operation.visitor.deflated;
+        return operation.visitor.deflated;
+    }
+
+    private static final class DeflateIdleMonitorsOperation extends JavaVMOperation {
+        final DeflationVisitor visitor = new DeflationVisitor();
+
+        DeflateIdleMonitorsOperation() {
+            super(VMOperationInfos.get(DeflateIdleMonitorsOperation.class, "Deflate idle monitors", SystemEffect.SAFEPOINT));
+        }
+
+        @Override
+        @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Walks the heap.")
+        protected void operate() {
+            Heap.getHeap().walkCollectedHeapObjects(visitor);
+        }
+    }
+
+    private static final class DeflationVisitor implements ObjectVisitor {
+        long deflated;
+
+        @Override
+        @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Must not allocate while visiting the heap.")
+        public void visitObject(Object o) {
+            int monitorOffset = getMonitorOffset(o);
+            if (monitorOffset == 0) {
+                return;
+            }
+            Object monitor = BarrieredAccess.readObject(o, monitorOffset);
+            if (monitor instanceof JavaMonitor javaMonitor && javaMonitor.tryDeflate()) {
+                BarrieredAccess.writeObject(o, monitorOffset, null);
+                deflated++;
+            }
+        }
     }
 }
 

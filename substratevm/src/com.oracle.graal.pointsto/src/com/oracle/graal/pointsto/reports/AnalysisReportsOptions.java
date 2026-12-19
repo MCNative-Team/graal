@@ -36,6 +36,9 @@ public class AnalysisReportsOptions {
     @Option(help = "Print analysis results statistics.")//
     public static final OptionKey<Boolean> PrintAnalysisStatistics = new OptionKey<>(false);
 
+    @Option(help = "Print an estimate of the memory that encoded graphs and type flows retain at the end of the analysis.")//
+    public static final OptionKey<Boolean> PrintAnalysisGraphMemory = new OptionKey<>(false);
+
     @Option(help = "Print analysis call tree, a breadth-first tree reduction of the call graph.")//
     public static final OptionKey<Boolean> PrintAnalysisCallTree = new OptionKey<>(false);
 

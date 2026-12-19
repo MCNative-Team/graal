@@ -207,7 +207,16 @@ public class HostedClassLoaderPackageManagement {
          */
         try {
             packageGetPackageInfo.invoke(packageValue);
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            /*
+             * A package-info class that cannot be loaded (for example a pre-Java 5 class file
+             * named package-info, which HotSpot rejects with a ClassFormatError) leaves the field
+             * unset. Every later lookup fails the same way, so there is no state to keep stable.
+             */
+            if (!(e.getCause() instanceof LinkageError)) {
+                throw GraalError.shouldNotReachHere(e); // ExcludeFromJacocoGeneratedReport
+            }
+        } catch (IllegalAccessException e) {
             throw GraalError.shouldNotReachHere(e); // ExcludeFromJacocoGeneratedReport
         }
 

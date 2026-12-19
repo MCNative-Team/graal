@@ -166,7 +166,7 @@ def builder_command(tokens, tmp):
     # contains some of them, such as the foreign function support.
     modules = sorted({m for m in map(module_name, builder) if m} | {'tn.org.graalvm.nativeimage.builder'})
     arguments.append('-H:EnableNativeAccess@driver=' + ','.join(modules))
-    return [os.path.join(PLUGIN, 'bin', 'tnbuilder'), *heap,
+    return [os.path.join(PLUGIN, 'bin', 'tnbuilder'), *heap, *shlex.split(os.environ.get('NATIVE_IMAGE_CREMA_BUILDER_OPTIONS', '')),
             '-Djdk.module.path=' + os.pathsep.join(builder),
             '-Dtncrema.classpath=' + os.pathsep.join([p for p in builder + [os.path.join(PLUGIN, 'generated')] + application if os.path.exists(p)]),
             '-Djava.home=' + os.path.join(PLUGIN, 'jdk'), *properties, *arguments]

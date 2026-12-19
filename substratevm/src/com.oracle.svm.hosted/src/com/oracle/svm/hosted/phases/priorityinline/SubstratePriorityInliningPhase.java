@@ -243,7 +243,7 @@ public class SubstratePriorityInliningPhase extends PriorityInliningPhase {
         Predicate<HostedMethod> unavailableMethod = method -> {
             HostedMethod caller = (HostedMethod) invoke.asNode().graph().method();
             HostedMethod inlinee = CompileQueue.selectInlineeMethod(caller, method);
-            boolean unavailable = inlinee.compilationInfo.getCompilationGraph() == null;
+            boolean unavailable = inlinee.compilationInfo.getCompilationGraph() == null && !inlinee.compilationInfo.isGraphReleasedAfterCompilation();
             if (unavailable && layeredBuild) {
                 /*
                  * We have compiled this method in a prior layer, but don't have the graph available

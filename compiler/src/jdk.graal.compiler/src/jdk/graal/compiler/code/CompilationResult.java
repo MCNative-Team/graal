@@ -34,6 +34,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.collections.Equivalence;
@@ -704,6 +705,30 @@ public class CompilationResult {
         checkCodeEmissionStateNotCleared();
         checkInfopointDebugInfoNotCleared();
         return call != null && !invalidCallDeoptimizationStates.contains(call);
+    }
+
+    /**
+     * Replaces infopoints, for example with copies that carry less debug information. A replacement
+     * must be of the same class and at the same position. A replaced call keeps whether its
+     * deoptimization state is valid.
+     *
+     * @throws IllegalStateException after {@link #clearInfopointDebugInfo()}
+     */
+    public void replaceInfopoints(UnaryOperator<Infopoint> replacement) {
+        checkInfopointDebugInfoNotCleared();
+        checkCodeEmissionStateNotCleared();
+        for (int i = 0; i < infopoints.size(); i++) {
+            Infopoint original = infopoints.get(i);
+            Infopoint replaced = replacement.apply(original);
+            if (replaced != original) {
+                assert replaced.getClass() == original.getClass() && replaced.pcOffset == original.pcOffset : original + " -> " + replaced;
+                if (original instanceof Call call && invalidCallDeoptimizationStates.contains(call)) {
+                    invalidCallDeoptimizationStates.remove(call);
+                    invalidCallDeoptimizationStates.add((Call) replaced);
+                }
+                infopoints.set(i, replaced);
+            }
+        }
     }
 
     /**

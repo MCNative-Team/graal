@@ -25,6 +25,7 @@
 package jdk.graal.compiler.hostvmaccess;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Objects;
 import java.util.function.Function;
@@ -117,6 +118,16 @@ final class HostVMResolvedJavaPackageImpl implements ResolvedJavaPackage {
                 return metaAccess.lookupJavaType(c);
             }
             return null;
+        } catch (InvocationTargetException e) {
+            if (e.getCause() instanceof LinkageError) {
+                /*
+                 * The package-info class exists but cannot be loaded, for example a pre-Java 5
+                 * class file named package-info that HotSpot rejects with a ClassFormatError. Such
+                 * a package has no usable annotations.
+                 */
+                return null;
+            }
+            throw new RuntimeException(e);
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }
