@@ -139,6 +139,15 @@ public class EncodedGraph {
         return startOffset;
     }
 
+    /**
+     * Returns the length of the node start offset cache that {@link GraphDecoder} fills on the
+     * first decode, or -1 if this graph was never decoded. Used for memory reports.
+     */
+    public int getNodeStartOffsetsCacheLength() {
+        int[] offsets = nodeStartOffsets;
+        return offsets == null ? -1 : offsets.length;
+    }
+
     public Object[] getObjects() {
         return objects;
     }

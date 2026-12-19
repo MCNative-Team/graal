@@ -74,14 +74,49 @@ public final class JavaMonitor extends JavaMonitorQueuedSynchronizer {
     public JavaMonitor() {
     }
 
-    public void monitorEnter(Object obj) {
+    /**
+     * The {@linkplain #getState() state} of a monitor that was deflated: removed from its object
+     * because it was idle. It is never a thread identity and never changes back, so no thread can
+     * own a deflated monitor. A thread that still reaches it, through a reference read before the
+     * deflation, gives it up and looks up the object's current monitor again.
+     *
+     * @see MultiThreadedMonitorSupport#deflateIdleMonitors()
+     */
+    static final long DEFLATED = Long.MIN_VALUE;
+
+    /**
+     * Locks this monitor for {@code obj}. Returns {@code false} without locking if the monitor was
+     * {@linkplain #DEFLATED deflated}: the caller must retry with the object's current monitor.
+     */
+    public boolean monitorEnter(Object obj) {
         if (!tryLock()) {
+            if (getState() == DEFLATED) {
+                return false;
+            }
             long startTicks = JfrTicks.elapsedTicks();
             acquire(1);
+            if (getState() == DEFLATED) {
+                /* Threads queued behind us are waiting for this monitor too: let them retry. */
+                signalReleaseSuccessor();
+                return false;
+            }
             JavaMonitorEnterEvent.emit(obj, latestJfrTid, latestJfrVThreadName, latestJfrVThreadEpochId, startTicks);
         }
 
         setJfrOwner();
+        return true;
+    }
+
+    /**
+     * Marks this monitor {@linkplain #DEFLATED deflated} if it is idle: not locked, no thread
+     * queued to lock it, and never waited on. Must be called at a safepoint, by the code that then
+     * removes the monitor from its object.
+     */
+    boolean tryDeflate() {
+        if (getState() != 0 || condition != null || hasQueuedThreads()) {
+            return false;
+        }
+        return compareAndSetState(0, DEFLATED);
     }
 
     private void setJfrOwner() {
@@ -184,6 +219,13 @@ public final class JavaMonitor extends JavaMonitorQueuedSynchronizer {
     @Override
     protected boolean tryAcquire(long acquires) {
         assert acquires > 0 && acquires == (int) acquires;
+        if (probability(EXTREMELY_SLOW_PATH_PROBABILITY, getState() == DEFLATED)) {
+            /*
+             * Pretend success so that the acquire loop returns instead of parking: nobody releases
+             * a deflated monitor. monitorEnter recognizes the state and retries.
+             */
+            return true;
+        }
         // Do not expect to acquire the lock because this method is typically called after having
         // already failed to do so, except after conditional waiting.
         if (probability(NOT_FREQUENT_PROBABILITY, getState() == 0)) {
@@ -200,6 +242,9 @@ public final class JavaMonitor extends JavaMonitorQueuedSynchronizer {
     private boolean tryLock() {
         long current = getCurrentThreadIdentity();
         long c = getState();
+        if (c == DEFLATED) {
+            return false;
+        }
         if (c == 0) {
             if (compareAndSetState(0, current)) {
                 assert acquisitions == 1;
@@ -247,7 +292,8 @@ public final class JavaMonitor extends JavaMonitorQueuedSynchronizer {
 
     // see ReentrantLock.Sync.isLocked()
     boolean isLocked() {
-        return getState() != 0;
+        long c = getState();
+        return c != 0 && c != DEFLATED;
     }
 
     /**

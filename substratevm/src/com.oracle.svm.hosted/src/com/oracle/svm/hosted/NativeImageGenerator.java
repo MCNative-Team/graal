@@ -99,7 +99,9 @@ import com.oracle.graal.pointsto.meta.AnalysisType;
 import com.oracle.graal.pointsto.meta.AnalysisUniverse;
 import com.oracle.graal.pointsto.meta.HostedProviders;
 import com.oracle.graal.pointsto.meta.PointsToAnalysisFactory;
+import com.oracle.graal.pointsto.reports.AnalysisGraphMemoryReport;
 import com.oracle.graal.pointsto.reports.AnalysisReporter;
+import com.oracle.graal.pointsto.reports.AnalysisReportsOptions;
 import com.oracle.graal.pointsto.typestate.DefaultAnalysisPolicy;
 import com.oracle.graal.pointsto.util.AnalysisError;
 import com.oracle.graal.pointsto.util.Timer.StopTimer;
@@ -1025,6 +1027,10 @@ public class NativeImageGenerator {
                 bb.checkUserLimitations();
 
                 bb.afterAnalysis();
+
+                if (AnalysisReportsOptions.PrintAnalysisGraphMemory.getValue(options)) {
+                    AnalysisGraphMemoryReport.print(bb, System.out);
+                }
             } catch (UnsupportedFeatureException ufe) {
                 throw UserError.abort(ufe, "%s", ufe.getMessage());
             }

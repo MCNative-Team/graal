@@ -29,7 +29,6 @@ import static jdk.vm.ci.common.JVMCIError.shouldNotReachHere;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +53,7 @@ import com.oracle.graal.pointsto.meta.PointsToAnalysisMethod;
 import com.oracle.graal.pointsto.phases.InlineBeforeAnalysis;
 import com.oracle.graal.pointsto.typestate.TypeState;
 import com.oracle.graal.pointsto.util.AnalysisError;
+import com.oracle.graal.pointsto.util.ForkableMap;
 import com.oracle.svm.common.meta.MethodVariant;
 import com.oracle.svm.util.GuestAnnotationAccess;
 
@@ -562,14 +562,19 @@ public class MethodTypeFlowBuilder {
         /**
          * Used to establish dependencies between flows.
          */
-        protected final Map<Node, TypeFlowBuilder<?>> flows;
+        protected final ForkableMap<Node, TypeFlowBuilder<?>> flows;
 
         TypeFlowsOfNodes() {
-            this.flows = new HashMap<>();
+            this.flows = new ForkableMap<>();
         }
 
+        /*
+         * States are copied at every control split and kept for every end of a merge, so they share
+         * their entries instead of copying them: a method with thousands of branches would
+         * otherwise hold thousands of full copies.
+         */
         protected TypeFlowsOfNodes(TypeFlowsOfNodes copyFrom) {
-            this.flows = new HashMap<>(copyFrom.flows);
+            this.flows = copyFrom.flows.fork();
         }
 
         public boolean contains(ValueNode node) {
@@ -681,18 +686,15 @@ public class MethodTypeFlowBuilder {
                 }
             }
 
-            Iterator<Map.Entry<Node, TypeFlowBuilder<?>>> iterator = flows.entrySet().iterator();
-            while (iterator.hasNext()) {
-                Map.Entry<Node, TypeFlowBuilder<?>> entry = iterator.next();
-                Node node = entry.getKey();
-                TypeFlowBuilder<?> oldFlow = entry.getValue();
+            for (Node node : flows.keys()) {
+                TypeFlowBuilder<?> oldFlow = flows.get(node);
                 TypeFlowBuilder<?> newFlow = oldFlow;
 
                 for (TypeFlowsOfNodes other : withStates) {
                     TypeFlowBuilder<?> mergeFlow = other.flows.get(node);
 
                     if (mergeFlow == null) {
-                        iterator.remove();
+                        flows.remove(node);
                         break;
                     } else if (mergeFlow != newFlow) {
                         if (newFlow == oldFlow) {
@@ -702,7 +704,7 @@ public class MethodTypeFlowBuilder {
                                 return newMergeFlow;
                             });
                             newFlow.addUseDependency(oldFlow);
-                            entry.setValue(newFlow);
+                            flows.put(node, newFlow);
                         }
                         newFlow.addUseDependency(mergeFlow);
                     }
@@ -761,17 +763,17 @@ public class MethodTypeFlowBuilder {
          * We cannot reuse the {@link TypeFlowsOfNodes#flows}, because it already maps the invoke to
          * the actual return builder and here we want the invoke builder.
          */
-        private final Map<ValueNode, TypeFlowBuilder<InvokeTypeFlow>> invokes;
+        private final ForkableMap<ValueNode, TypeFlowBuilder<InvokeTypeFlow>> invokes;
 
         protected TypeFlowsOfNodesWithPredicates() {
             super();
-            this.invokes = new HashMap<>();
+            this.invokes = new ForkableMap<>();
         }
 
         protected TypeFlowsOfNodesWithPredicates(TypeFlowsOfNodesWithPredicates copyFrom) {
             super(copyFrom);
             this.predicate = copyFrom.predicate;
-            this.invokes = new HashMap<>(copyFrom.invokes);
+            this.invokes = copyFrom.invokes.fork();
         }
 
         @Override
@@ -959,11 +961,8 @@ public class MethodTypeFlowBuilder {
             }
             assert getPredicate() != null : "Each merge should have a predicate.";
 
-            Iterator<Map.Entry<Node, TypeFlowBuilder<?>>> iterator = flows.entrySet().iterator();
-            while (iterator.hasNext()) {
-                Map.Entry<Node, TypeFlowBuilder<?>> entry = iterator.next();
-                Node node = entry.getKey();
-                TypeFlowBuilder<?> oldFlow = entry.getValue();
+            for (Node node : flows.keys()) {
+                TypeFlowBuilder<?> oldFlow = flows.get(node);
                 if (shouldAddAnchorFlow(oldFlow, oldPredicate)) {
                     oldFlow = anchorFlow(merge, oldPredicate, oldFlow);
                 }
@@ -973,7 +972,7 @@ public class MethodTypeFlowBuilder {
                     TypeFlowBuilder<?> mergeFlow = other.flows.get(node);
 
                     if (mergeFlow == null) {
-                        iterator.remove();
+                        flows.remove(node);
                         break;
                     } else if (mergeFlow != newFlow) {
                         if (newFlow == oldFlow) {
@@ -984,7 +983,7 @@ public class MethodTypeFlowBuilder {
                                 return newMergeFlow;
                             });
                             newFlow.addUseDependency(oldFlow);
-                            entry.setValue(newFlow);
+                            flows.put(node, newFlow);
                         }
                         if (shouldAddAnchorFlow(mergeFlow, other.getPredicate())) {
                             mergeFlow = anchorFlow(merge, other.getPredicate(), mergeFlow);

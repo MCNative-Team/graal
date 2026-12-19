@@ -394,6 +394,9 @@ public abstract class AnalysisType extends AnalysisElement implements WrappedJav
     }
 
     public void cleanupAfterAnalysis() {
+        cleanupNotificationsAfterAnalysis();
+        typeInstantiatedNotifications = null;
+        subtypeReachableNotifications = null;
         instantiatedTypes = null;
         instantiatedTypesNonNull = null;
         assignableTypesState = null;

@@ -114,6 +114,14 @@ public abstract class AnalysisElement extends AbstractAnnotated {
         ConcurrentLightHashSet.removeElementIf(this, reachableNotificationsUpdater, ElementNotification::isNotified);
     }
 
+    /**
+     * Drops the handlers of notifications that did not happen. After the analysis none can happen
+     * any more, and a handler can keep large analysis state alive, such as the type-flow graph.
+     */
+    protected void cleanupNotificationsAfterAnalysis() {
+        elementReachableNotifications = null;
+    }
+
     public abstract boolean isReachable();
 
     protected abstract void onReachable(Object reason);

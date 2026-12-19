@@ -119,6 +119,8 @@ public abstract class PointsToAnalysis extends AbstractAnalysisEngine {
 
     private ConcurrentMap<UnsafeLoadTypeFlow, Boolean> unsafeLoads;
     private ConcurrentMap<UnsafeStoreTypeFlow, Boolean> unsafeStores;
+    /** Set by {@link #cleanupAfterAnalysis}; flow updates posted later are dropped. */
+    private volatile boolean cleanedUpAfterAnalysis;
 
     public final AtomicLong numParsedGraphs = new AtomicLong();
     private final CompletionExecutor.Timing timing;
@@ -332,6 +334,7 @@ public abstract class PointsToAnalysis extends AbstractAnalysisEngine {
 
     @Override
     public void cleanupAfterAnalysis() {
+        cleanedUpAfterAnalysis = true;
         super.cleanupAfterAnalysis();
         anyPrimitiveSourceTypeFlow = null;
         alwaysEnabledPredicateFlow = null;
@@ -627,6 +630,10 @@ public abstract class PointsToAnalysis extends AbstractAnalysisEngine {
 
     public void postFlow(final TypeFlow<?> operation) {
         assert operation.isFlowEnabled() : "Only enabled flows should be updated: " + operation;
+        if (cleanedUpAfterAnalysis) {
+            /* No analysis runs any more, so the update would only keep the flow graph alive. */
+            return;
+        }
         if (operation.inQueue) {
             return;
         }

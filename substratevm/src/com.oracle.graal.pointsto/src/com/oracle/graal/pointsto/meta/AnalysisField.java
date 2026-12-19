@@ -209,6 +209,7 @@ public abstract class AnalysisField extends AnalysisElement implements WrappedJa
     }
 
     public void cleanupAfterAnalysis() {
+        cleanupNotificationsAfterAnalysis();
         readBy = null;
         writtenBy = null;
     }

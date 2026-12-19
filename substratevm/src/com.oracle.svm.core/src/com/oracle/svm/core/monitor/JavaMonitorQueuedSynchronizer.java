@@ -282,6 +282,11 @@ public abstract class JavaMonitorQueuedSynchronizer {
         }
     }
 
+    /** Whether a thread may be queued to acquire, conservatively: cancelled nodes count too. */
+    boolean hasQueuedThreads() {
+        return head != tail;
+    }
+
     protected boolean hasReleaseSuccessor() {
         Node h = head;
         if (h == null) {
@@ -459,7 +464,7 @@ public abstract class JavaMonitorQueuedSynchronizer {
                         /* Spinning logic is SVM-specific. */
                         spins = trySpinAcquire(spins, arg);
                         acquired = (spins == SPIN_SUCCESS);
-                        assert !acquired || isHeldExclusively();
+                        assert !acquired || isHeldExclusively() || getState() == JavaMonitor.DEFLATED;
                     } else {
                         acquired = tryAcquire(arg);
                     }

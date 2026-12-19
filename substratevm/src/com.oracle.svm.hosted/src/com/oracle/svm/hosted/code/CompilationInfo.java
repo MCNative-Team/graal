@@ -57,6 +57,8 @@ public class CompilationInfo {
     protected boolean inCompileQueue;
 
     private volatile CompilationGraph compilationGraph;
+    private volatile boolean graphReleasedAfterCompilation;
+    private int releasedGraphNodeCount;
 
     protected boolean isTrivialMethod;
     protected boolean trivialInliningDisabled;
@@ -142,6 +144,31 @@ public class CompilationInfo {
     public void clear() {
         compilationGraph = null;
         specializedArguments = null;
+    }
+
+    /**
+     * Releases the graph of a compiled method that no other compilation inlines, see
+     * {@link CompileQueue}. Its graph then still counts as available to inlining decisions, which
+     * otherwise treat a missing graph as a method compiled in a prior layer.
+     */
+    public void releaseGraphAfterCompilation() {
+        releasedGraphNodeCount = compilationGraph.getNodeCount();
+        graphReleasedAfterCompilation = true;
+        compilationGraph = null;
+    }
+
+    /**
+     * The node count of the compilation graph, also after {@link #releaseGraphAfterCompilation}:
+     * inlining decisions use it as the cost of methods they do not inline.
+     */
+    public int getCompilationGraphNodeCount() {
+        CompilationGraph graph = compilationGraph;
+        return graph != null || !graphReleasedAfterCompilation ? graph.getNodeCount() : releasedGraphNodeCount;
+    }
+
+    /** Whether the graph is missing only because {@link #releaseGraphAfterCompilation} released it. */
+    public boolean isGraphReleasedAfterCompilation() {
+        return graphReleasedAfterCompilation;
     }
 
     public boolean isTrivialMethod() {

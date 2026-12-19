@@ -492,8 +492,18 @@ public abstract class NativeImageCodeCache {
         HostedConstantAccess hostedConstantAccess = new HostedConstantAccess(snippetReflection);
         CodeInfoEncoder codeInfoEncoder = new CodeInfoEncoder(frameInfoCustomization, encoders, hostedConstantAccess);
         DeadlockWatchdog watchdog = ImageSingletons.lookup(DeadlockWatchdog.class);
+        /*
+         * Without later readers, debug information is released as soon as a method is encoded:
+         * otherwise that of all methods is kept until all are encoded, next to the encoder's data.
+         * Assertions verify the encoding against it. Features may read that of methods for which
+         * frame information is required in afterCompilation, as InterpreterFeature does.
+         */
+        boolean releaseDebugInfo = canClearCompilationDebugInfo() && !NativeImageCodeCache.class.desiredAssertionStatus();
         for (Pair<HostedMethod, CompilationResult> pair : getOrderedCompilations()) {
             encodeMethod(codeInfoEncoder, pair);
+            if (releaseDebugInfo && !SubstrateCompilationDirectives.singleton().isFrameInformationRequired(pair.getLeft())) {
+                pair.getRight().clearInfopointDebugInfo();
+            }
             watchdog.recordActivity();
         }
 
@@ -697,27 +707,35 @@ public abstract class NativeImageCodeCache {
     }
 
     /**
-     * Releases debug payload after all {@code afterCompilation} feature callbacks have consumed
-     * it. Runtime code info has already been encoded by this point. Reconstructing standard
+     * Releases debug payload that encoding kept, after all {@code afterCompilation} feature
+     * callbacks have consumed it. Runtime code info has already been encoded by this point. Reconstructing standard
      * infopoints adds some allocation work, and this cleanup makes {@code afterCompilation} the
      * final supported consumer boundary unless native debug-info generation or compiler dumps need
      * the payload later.
      */
     public void clearCompilationDebugInfo() {
-        if (SubstrateOptions.useDebugInfoGeneration()) {
+        if (!canClearCompilationDebugInfo()) {
             return;
+        }
+        for (Pair<HostedMethod, CompilationResult> pair : getOrderedCompilations()) {
+            pair.getRight().clearInfopointDebugInfo();
+        }
+    }
+
+    /**
+     * Whether no later consumer, such as native debug-info generation or a compiler dump, reads the
+     * debug information of infopoints once the runtime code info is encoded.
+     */
+    private static boolean canClearCompilationDebugInfo() {
+        if (SubstrateOptions.useDebugInfoGeneration()) {
+            return false;
         }
         /*
          * The post-patching dump can disassemble code and read infopoint debug annotations. Retain
          * them whenever dumping is configured: the filter may only enable a later scope, and CFG
          * dumps can be requested without PrintBackendCFG through CodeGen/CodeInstall filters.
          */
-        if (DebugOptions.Dump.getValue(HostedOptionValues.singleton().get()) != null) {
-            return;
-        }
-        for (Pair<HostedMethod, CompilationResult> pair : getOrderedCompilations()) {
-            pair.getRight().clearInfopointDebugInfo();
-        }
+        return DebugOptions.Dump.getValue(HostedOptionValues.singleton().get()) == null;
     }
 
     protected HostedImageCodeInfo installCodeInfo(SnippetReflectionProvider snippetReflection, CFunctionPointer firstMethod, UnsignedWord codeSize, CodeInfoEncoder codeInfoEncoder,
@@ -960,6 +978,39 @@ public abstract class NativeImageCodeCache {
 
     }
 
+    /**
+     * Whether the frame information of {@code infopoint} must include the values of locals, stack
+     * slots and locks. When it does not, only method, bci and flags of each frame are encoded, and
+     * {@link com.oracle.svm.hosted.code.CompileQueue} drops the values right after compilation.
+     */
+    public static boolean requiresLocalValues(HostedMethod method, Infopoint infopoint, boolean isDeoptEntry) {
+        if (isDeoptEntry || method.compilationInfo.canDeoptForTesting() || HostedFrameInfoCustomization.isInterpreterBytecodeHandlerStub(method)) {
+            /*
+             * Need to restore locals from deoptimization source, or preserve the threaded
+             * handler arguments used by stack walking.
+             */
+            return true;
+        }
+
+        BytecodeFrame topFrame = infopoint.debugInfo.frame();
+        for (BytecodeFrame frame = topFrame; frame != null; frame = frame.caller()) {
+            if (SubstrateCompilationDirectives.singleton().isFrameInformationRequired(frame.getMethod()) || HostedFrameInfoCustomization.isInterpreterBytecodeHandlerStub(frame.getMethod())) {
+                /*
+                 * Somewhere in the inlining hierarchy is a method for which frame information
+                 * was explicitly requested, or a threaded handler stub whose inlined Java
+                 * handler owns the BCI needed during stack walking. For simplicity, we output
+                 * frame information for all methods in the inlining chain.
+                 *
+                 * We require frame information, for example, for frames that must be visible to
+                 * SubstrateStackIntrospection.
+                 */
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static final class HostedFrameInfoCustomization extends FrameInfoEncoder.SourceFieldsFromMethod {
         int numDeoptEntryPoints;
         int numDuringCallEntryPoints;
@@ -1003,31 +1054,7 @@ public abstract class NativeImageCodeCache {
 
         @Override
         protected boolean includeLocalValues(ResolvedJavaMethod method, Infopoint infopoint, boolean isDeoptEntry) {
-            if (isDeoptEntry || ((HostedMethod) method).compilationInfo.canDeoptForTesting() || isInterpreterBytecodeHandlerStub(method)) {
-                /*
-                 * Need to restore locals from deoptimization source, or preserve the threaded
-                 * handler arguments used by stack walking.
-                 */
-                return true;
-            }
-
-            BytecodeFrame topFrame = infopoint.debugInfo.frame();
-            for (BytecodeFrame frame = topFrame; frame != null; frame = frame.caller()) {
-                if (SubstrateCompilationDirectives.singleton().isFrameInformationRequired(frame.getMethod()) || isInterpreterBytecodeHandlerStub(frame.getMethod())) {
-                    /*
-                     * Somewhere in the inlining hierarchy is a method for which frame information
-                     * was explicitly requested, or a threaded handler stub whose inlined Java
-                     * handler owns the BCI needed during stack walking. For simplicity, we output
-                     * frame information for all methods in the inlining chain.
-                     *
-                     * We require frame information, for example, for frames that must be visible to
-                     * SubstrateStackIntrospection.
-                     */
-                    return true;
-                }
-            }
-
-            return false;
+            return requiresLocalValues((HostedMethod) method, infopoint, isDeoptEntry);
         }
 
         @Override

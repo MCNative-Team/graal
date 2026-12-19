@@ -113,6 +113,7 @@ import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.DebugContext.Description;
 import jdk.graal.compiler.debug.DebugDumpHandlersFactory;
+import jdk.graal.compiler.debug.DebugOptions;
 import jdk.graal.compiler.duplication.phases.simulation.TailCallDuplicationPhase;
 import jdk.graal.compiler.debug.GlobalMetrics;
 import jdk.graal.compiler.debug.GraalError;
@@ -232,6 +233,13 @@ public class CompileQueue {
     private final boolean allowFoldMethods = NativeImageOptions.AllowFoldMethods.getValue();
 
     private final boolean fallbackCompilation = SubstrateOptions.EnableFallbackCompilation.getValue();
+    private final boolean stripFrameValues = FrameValueStripper.isEnabled();
+    /*
+     * Graphs are otherwise kept until all methods are compiled, because compilations can inline
+     * other methods from them. Layered builds keep them, as do builds that dump graphs.
+     */
+    private final boolean releaseGraphsAfterCompilation = !ImageLayerBuildingSupport.buildingImageLayer() &&
+                    DebugOptions.Dump.getValue(HostedOptionValues.singleton().get()) == null;
     private final boolean canEnableFallbackCompilation = SubstrateOptions.canEnableFallbackCompilation();
 
     private final ResolvedJavaType generatedFoldInvocationPluginType;
@@ -368,6 +376,12 @@ public class CompileQueue {
         public void run(DebugContext debug) {
             CompilationResult compilation = doCompile(debug, method, compilationIdentifier, reason);
             HostedConfiguration.instance().handleSourceMappingsAfterCompilation(method, compilation);
+            if (stripFrameValues) {
+                FrameValueStripper.strip(method, compilation);
+            }
+            if (releaseGraphsAfterCompilation && isNeverInlined(method)) {
+                method.compilationInfo.releaseGraphAfterCompilation();
+            }
             result = compilation;
         }
 
@@ -1157,6 +1171,26 @@ public class CompileQueue {
                 }
             }
         }
+    }
+
+    /**
+     * Whether no compilation can inline the method: class initializers are never the target of a
+     * call, and no inliner reads the graph of a method none of whose variants can be inlined.
+     */
+    private static boolean isNeverInlined(HostedMethod method) {
+        if (method.isClassInitializer()) {
+            return true;
+        }
+        HostedMethod original = method.getMethodVariant(MethodVariant.ORIGINAL_METHOD);
+        if (original == null) {
+            return false;
+        }
+        for (MethodVariant variant : original.getAllMethodVariants()) {
+            if (((HostedMethod) variant).canBeInlined()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean layeredForceCompilation(@SuppressWarnings("unused") HostedMethod hMethod) {
