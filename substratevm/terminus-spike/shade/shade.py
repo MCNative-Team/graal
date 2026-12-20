@@ -88,7 +88,7 @@ def strip_provides(data):
     with tempfile.NamedTemporaryFile(suffix='.class', delete=False) as f:
         f.write(data)
     try:
-        java = os.path.join(os.environ['JAVA_HOME'], 'bin', 'java') if 'JAVA_HOME' in os.environ else 'java'
+        java = os.path.join(os.environ['JAVA_HOME'], 'bin', 'java.exe' if os.name == 'nt' else 'java') if 'JAVA_HOME' in os.environ else 'java'
         subprocess.run([java, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'StripProvides.java'), f.name] + STRIPPED_PROVIDES, check=True)
         with open(f.name, 'rb') as fh:
             return fh.read()
