@@ -175,9 +175,28 @@ def builder_command(tokens, tmp):
         properties.remove(p)
         key, value = p[2:].split('=', 1)
         paths[key] = value
-    command = [exe(os.path.join(PLUGIN, 'bin', 'tnbuilder')), *heap, *shlex.split(os.environ.get('NATIVE_IMAGE_CREMA_BUILDER_OPTIONS', '')),
+    command = [exe(os.path.join(PLUGIN, 'bin', 'tnbuilder')), *supported(heap), *shlex.split(os.environ.get('NATIVE_IMAGE_CREMA_BUILDER_OPTIONS', '')),
                '-Djava.home=' + os.path.join(PLUGIN, 'jdk'), *properties]
     return command, paths, arguments
+
+
+def supported(options):
+    """Drops -XX options that the builder does not have (bin/tnbuilder.flags, written by package.py):
+    the driver's options are for HotSpot, and GCTimeRatio, for example, exists only with G1."""
+    try:
+        with open(os.path.join(PLUGIN, 'bin', 'tnbuilder.flags'), encoding='utf-8') as f:
+            known = set(f.read().split())
+    except OSError:
+        return options
+    result = []
+    for o in options:
+        m = re.match(r'-XX:[+-]?([A-Za-z0-9_]+)', o)
+        if m and m.group(1) not in known:
+            if os.environ.get('NATIVE_IMAGE_CREMA_VERBOSE') == '1':
+                print(f'native-image-crema: the builder has no option {o}: dropped', file=sys.stderr)
+            continue
+        result.append(o)
+    return result
 
 
 def write_nul_separated(path, items):

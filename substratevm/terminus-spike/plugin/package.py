@@ -4,7 +4,9 @@
 usage: package.py GRAALVM_HOME WORKDIR OUTDIR [G1_LIBRARY_DIR]"""
 import glob
 import os
+import re
 import shutil
+import subprocess
 import sys
 
 P = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +46,14 @@ def main():
     os.makedirs(os.path.join(O, 'bin'))
     os.makedirs(os.path.join(O, 'lib'))
     copy(builder, os.path.join(O, 'bin', os.path.basename(builder)))
+    # The -XX options of the builder depend on its garbage collector (GCTimeRatio exists only with G1):
+    # the launcher passes on only the driver's options that are in this list.
+    printed = subprocess.run([builder, '-XX:PrintFlags='], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True).stdout
+    names = sorted(set(re.findall(r'^\s*-XX:[^A-Za-z0-9_\s]*([A-Za-z0-9_]+)', printed.decode('utf-8', 'replace'), re.MULTILINE)))
+    if not names:
+        fail(f'{builder} -XX:PrintFlags= printed no options')
+    with open(os.path.join(O, 'bin', 'tnbuilder.flags'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(names) + '\n')
     for library in glob.glob(os.path.join(W, shared_library_pattern())):
         copy(library, os.path.join(O, 'bin', os.path.basename(library)))
     for d in ('jars', 'guestjars', 'generated'):
