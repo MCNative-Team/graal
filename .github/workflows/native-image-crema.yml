@@ -210,8 +210,12 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           $tar = "$env:SystemRoot\System32\tar.exe"
           & $tar -a -cf dist\native-image-crema-windows-x64.zip -C $env:OUT native-image-crema
-          $leaf = Split-Path $env:G -Leaf
-          & $tar -a -cf dist\graalvm-crema-windows-x64.zip -s ",^$leaf,graalvm," -C (Split-Path $env:G) $leaf
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Windows bsdtar has no -s/--transform: rename the (no longer needed) build dir instead.
+          $parent = Split-Path $env:G
+          Rename-Item -LiteralPath $env:G -NewName graalvm
+          & $tar -a -cf dist\graalvm-crema-windows-x64.zip -C $parent graalvm
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem dist\*.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" | Out-File -Encoding ascii "$_.sha256" }
           Get-ChildItem dist
 
