@@ -3,7 +3,34 @@ package tncrema;
 import tn.jdk.graal.compiler.hostvmaccess.HostVMAccessBuilder;
 
 public final class Main {
+    static {
+        loadPropertiesFile();
+    }
+
     static final ClassFileAnnotations CLASS_FILES = new ClassFileAnnotations();
+
+    /**
+     * Sets the system properties listed in the file named by {@code tncrema.properties}:
+     * {@code key=value} entries separated by NUL. The launcher puts long path lists there, because
+     * Windows limits command lines to 32k characters. Runs before {@link #CLASS_FILES} reads
+     * {@code tncrema.classpath}.
+     */
+    private static void loadPropertiesFile() {
+        String file = System.getProperty("tncrema.properties");
+        if (file == null) {
+            return;
+        }
+        try {
+            for (String entry : java.nio.file.Files.readString(java.nio.file.Path.of(file)).split("\0")) {
+                int eq = entry.indexOf('=');
+                if (eq > 0) {
+                    System.setProperty(entry.substring(0, eq), entry.substring(eq + 1));
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
 
     public static void main(String[] args) {
         if (!"false".equals(System.getProperty("tncrema.monitorDeflation"))) {

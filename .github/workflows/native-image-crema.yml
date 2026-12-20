@@ -1,0 +1,237 @@
+name: native-image-crema
+
+on:
+  push:
+    tags: ['crema-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  plugin:
+    name: Build plug-in (linux-x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up environment
+        run: |
+          echo "JAVA_HOME=${{ github.workspace }}/labsjdk" >> $GITHUB_ENV
+          echo "MX_PATH=${{ github.workspace }}/mx" >> $GITHUB_ENV
+          echo "MX=${{ github.workspace }}/mx/mx" >> $GITHUB_ENV
+          echo "MX_PYTHON=python3" >> $GITHUB_ENV
+          echo "MX_GIT_CACHE=refcache" >> $GITHUB_ENV
+          echo "MX_VERSION=$(jq -r '.mx_version' common.json)" >> $GITHUB_ENV
+          echo "W=/mnt/crema-work" >> $GITHUB_ENV
+          echo "OUT=/mnt/crema-out" >> $GITHUB_ENV
+          echo "LANG=en_US.UTF-8" >> $GITHUB_ENV
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/crema-work /mnt/crema-out
+          sudo chown -R "$USER" /mnt/crema-work /mnt/crema-out
+          free -g
+
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: graalvm/mx
+          ref: ${{ env.MX_VERSION }}
+          path: mx
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Fetch LabsJDK
+        run: |
+          mkdir jdk-dl
+          $MX --java-home= fetch-jdk --jdk-id labsjdk-ce-latest --to jdk-dl --alias $JAVA_HOME
+
+      - name: Build GraalVM
+        working-directory: substratevm
+        run: |
+          $MX --java-home $JAVA_HOME build --build-logs=silent
+          G=$(realpath ../sdk/mxbuild/linux-amd64/GRAALVM_*/graalvm-*)
+          echo "G=$G" >> $GITHUB_ENV
+          $G/bin/java --version
+
+      - name: Relocate builder
+        working-directory: substratevm
+        run: |
+          mkdir -p $W/driver terminus-spike/targets/hello/classes
+          $G/bin/javac -d terminus-spike/targets/hello/classes terminus-spike/targets/hello/Hello.java
+          (cd $W/driver && $G/bin/native-image --verbose --dry-run -cp $OLDPWD/terminus-spike/targets/hello/classes Hello > dry.txt)
+          TN_JAVA_HOME=$G terminus-spike/shade/build-shaded.sh $G $W $W/driver/dry.txt
+
+      - name: Compile native builder
+        working-directory: substratevm
+        run: TN_OUTER_JAVA_HOME=$JAVA_HOME terminus-spike/shade/build-native.sh $W -O2 -J-Xmx12g
+
+      - name: Package plug-in
+        working-directory: substratevm
+        run: terminus-spike/plugin/package.sh $G $W $OUT/native-image-crema
+
+      - name: Smoke test
+        run: |
+          mkdir -p /tmp/hello && cd /tmp/hello
+          GRAALVM_HOME=$G $OUT/native-image-crema/native-image-crema -J-Xmx2g \
+            -cp ${{ github.workspace }}/substratevm/terminus-spike/targets/hello/classes Hello
+          ./hello
+
+      - name: Archive
+        run: |
+          mkdir -p dist
+          tar -czf dist/native-image-crema-linux-x64.tar.gz -C $OUT/native-image-crema --transform 's,^\.,native-image-crema,S' .
+          tar -czf dist/graalvm-crema-linux-x64.tar.gz -C $G --transform 's,^\.,graalvm,S' .
+          (cd dist && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done)
+          ls -la dist
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-image-crema-linux-x64
+          path: dist/*
+          if-no-files-found: error
+
+
+  plugin-windows:
+    name: Build plug-in (windows-x64)
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      MX_PYTHON: python
+      PYTHONIOENCODING: utf-8
+      W: D:\crema-work
+      OUT: D:\crema-out
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up environment
+        run: |
+          "JAVA_HOME=${{ github.workspace }}\labsjdk" >> $env:GITHUB_ENV
+          "MX=${{ github.workspace }}\mx\mx.cmd" >> $env:GITHUB_ENV
+          "MX_GIT_CACHE=refcache" >> $env:GITHUB_ENV
+          "MX_VERSION=$((Get-Content common.json | ConvertFrom-Json).mx_version)" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force $env:W, $env:OUT | Out-Null
+
+      # The outer build peaks at about 14 GB; the runner has 16 GB.
+      - name: Enlarge page file
+        uses: al-cheb/configure-pagefile-action@v1.4
+        with:
+          minimum-size: 16GB
+          maximum-size: 24GB
+          disk-root: 'D:'
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: graalvm/mx
+          ref: ${{ env.MX_VERSION }}
+          path: mx
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      # Native Image needs cl.exe and link.exe: keep the environment of vcvarsall.bat for later steps.
+      - name: Set up MSVC
+        run: |
+          $vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat'
+          cmd /c "call `"$vcvars`" x64 >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$' -and $Matches[1] -notmatch '^(GITHUB_|RUNNER_|ACTIONS_)') { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_ENV }
+          }
+
+      - name: Fetch LabsJDK
+        run: |
+          New-Item -ItemType Directory jdk-dl | Out-Null
+          & $env:MX --java-home= fetch-jdk --jdk-id labsjdk-ce-latest --to jdk-dl --alias $env:JAVA_HOME
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build GraalVM
+        working-directory: substratevm
+        run: |
+          & $env:MX --java-home $env:JAVA_HOME build --build-logs=silent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $G = (& $env:MX --java-home $env:JAVA_HOME graalvm-home | Select-Object -Last 1).Trim().Replace('/', '\')
+          "G=$G" >> $env:GITHUB_ENV
+          & "$G\bin\java.exe" --version
+
+      - name: Relocate builder
+        working-directory: substratevm
+        run: |
+          $hello = "$PWD\terminus-spike\targets\hello"
+          New-Item -ItemType Directory -Force "$env:W\driver", "$hello\classes" | Out-Null
+          & "$env:G\bin\javac.exe" -d "$hello\classes" "$hello\Hello.java"
+          $ni = @('exe', 'cmd') | ForEach-Object { "$env:G\bin\native-image.$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          Push-Location "$env:W\driver"
+          & $ni --verbose --dry-run -cp "$hello\classes" Hello | Out-File -Encoding utf8 dry.txt
+          if ($LASTEXITCODE) { Get-Content dry.txt; exit $LASTEXITCODE }
+          Pop-Location
+          $env:TN_JAVA_HOME = $env:G
+          python terminus-spike\shade\build_shaded.py $env:G $env:W "$env:W\driver\dry.txt"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Compile native builder
+        working-directory: substratevm
+        run: |
+          $env:TN_OUTER_JAVA_HOME = $env:JAVA_HOME
+          python terminus-spike\shade\build_native.py $env:W -O2 -J-Xmx12g
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Package plug-in
+        working-directory: substratevm
+        run: |
+          python terminus-spike\plugin\package.py $env:G $env:W "$env:OUT\native-image-crema"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Smoke test
+        run: |
+          New-Item -ItemType Directory -Force D:\hello | Out-Null
+          Set-Location D:\hello
+          $env:GRAALVM_HOME = $env:G
+          & "$env:OUT\native-image-crema\native-image-crema.cmd" -J-Xmx2g -cp "${{ github.workspace }}\substratevm\terminus-spike\targets\hello\classes" Hello
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\hello.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Archive
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $tar = "$env:SystemRoot\System32\tar.exe"
+          & $tar -a -cf dist\native-image-crema-windows-x64.zip -C $env:OUT native-image-crema
+          $leaf = Split-Path $env:G -Leaf
+          & $tar -a -cf dist\graalvm-crema-windows-x64.zip -s ",^$leaf,graalvm," -C (Split-Path $env:G) $leaf
+          Get-ChildItem dist\*.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" | Out-File -Encoding ascii "$_.sha256" }
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-image-crema-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/crema-')
+    needs: [plugin, plugin-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes "native-image-crema plug-ins (Linux, Windows) and the GraalVMs they were packaged from."
