@@ -2,6 +2,7 @@
 """Packages the native builder from WORKDIR (build_native.py) as a plug-in in OUTDIR.
 
 usage: package.py GRAALVM_HOME WORKDIR OUTDIR [G1_LIBRARY_DIR]"""
+import fnmatch
 import glob
 import os
 import re
@@ -64,12 +65,17 @@ def main():
     jdk = os.path.join(O, 'jdk')
     for name in ('release', 'conf', 'legal', 'include'):
         copy(os.path.join(G, name), os.path.join(jdk, name))
-    for name in ('modules', 'static', 'security', 'tzdb.dat', 'psfontj2d.properties', 'psfont.properties.ja'):
+    for name in ('modules', 'static', 'security'):
         src = os.path.join(G, 'lib', name)
-        if os.path.exists(src):
-            copy(src, os.path.join(jdk, 'lib', name))
-        elif name in ('modules', 'static'):
+        if not os.path.exists(src):
             fail(f'{src} is missing')
+        copy(src, os.path.join(jdk, 'lib', name))
+    # The data files next to them, which differ by platform: tzdb.dat, the font properties, and on
+    # Windows tzmappings (read by TimeZoneFeature). Sources and javac's ct.sym are not needed.
+    for name in sorted(os.listdir(os.path.join(G, 'lib'))):
+        src = os.path.join(G, 'lib', name)
+        if os.path.isfile(src) and name not in ('modules', 'src.zip', 'ct.sym') and not fnmatch.fnmatch(name, shared_library_pattern()):
+            copy(src, os.path.join(jdk, 'lib', name))
     # The JDK's own shared libraries: lib/*.so on Linux, bin/*.dll on Windows.
     native = 'bin' if WINDOWS else 'lib'
     for library in glob.glob(os.path.join(G, native, shared_library_pattern())):
