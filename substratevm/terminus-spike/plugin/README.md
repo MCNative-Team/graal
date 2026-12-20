@@ -8,14 +8,26 @@ This is an experiment. Read [Limits](#limits) before you rely on it.
 
 ## Use it
 
-You need Linux x86-64, Python 3.11 or later, GCC, and a GraalVM with the same Java version as the
-plug-in (the last line of `graalvm.txt`).
+You need Linux x86-64 or Windows x64, Python 3.11 or later, a C toolchain (GCC on Linux, Visual
+Studio 2022 with the C++ tools on Windows), and a GraalVM with the same Java version as the plug-in
+(the last line of `graalvm.txt`). A plug-in runs only on the platform it was built on.
 
 ```shell
 export GRAALVM_HOME=/path/to/graalvm
 /path/to/plugin/native-image-crema -J-Xmx1g -cp classes Hello
 ./hello
 ```
+
+On Windows, run `native-image-crema.cmd` from a "x64 Native Tools Command Prompt for VS 2022", as
+for `native-image`:
+
+```shell
+set GRAALVM_HOME=C:\path\to\graalvm
+C:\path\to\plugin\native-image-crema.cmd -J-Xmx1g -cp classes Hello
+hello.exe
+```
+
+The Windows plug-in uses the Serial GC: the instructions for the G1 library below cover Linux only.
 
 Without options, the builder gets the same memory limit as with `native-image`: the amount shown under
 "Build resources" in the build output. The builder uses G1, which grows its heap to spend at most
@@ -90,9 +102,10 @@ If a build fails, run the same command with `native-image` to see whether the pl
 
 ## Build and package it
 
-You need this branch, `mx`, about 15 GiB of free memory and roughly 10 minutes. Some scripts still
-contain absolute paths of the machine they were written on: `sys.path` in `shade/mkcmd.py`, and the
-labsjdk in `shade/*.sh`.
+You need this branch, `mx`, Python 3.11 or later, about 15 GiB of free memory and roughly 10 minutes.
+The scripts are written in Python and run on Linux and on Windows (the `.sh` files call them). They
+find the JDK in `TN_JAVA_HOME` (step 2) and `TN_OUTER_JAVA_HOME` (step 3), and mx in `MX` or on the
+`PATH`. Without them, they use `~/.mx/jdks/labsjdk-ce-latest-jvmci-25.7-b28_amd64` and `~/mx/mx`.
 
 ```shell
 cd graal/substratevm
@@ -117,6 +130,13 @@ terminus-spike/plugin/package.sh $G $W ~/native-image-crema $W/g1lib
 ```
 
 Do not run `mx build` during step 3, because it replaces files that step 3 reads.
+
+On Windows, run the same steps in a "x64 Native Tools Command Prompt for VS 2022" with
+`python terminus-spike\shade\build_shaded.py`, `python terminus-spike\shade\build_native.py` and
+`python terminus-spike\plugin\package.py` instead of the `.sh` files, without `--gc=G1` and
+`-H:CLibraryPath`. The GraalVM is in `sdk\mxbuild\windows-amd64`, or ask `mx graalvm-home`. The outer
+build in step 3 needs about 14 GB of memory, including page file. The workflow
+`.github/workflows/native-image-crema.yml` builds and tests the plug-in on both platforms.
 
 ### The G1 library
 
@@ -154,12 +174,12 @@ The measurements on Oracle's JDK were made before the plug-in had its own JDK.
 ## How it works
 
 1. `native-image-crema` runs the GraalVM's own `native-image --verbose --dry-run`, which resolves all arguments and prints the Java command of the builder.
-2. It turns that command into one for `bin/tnbuilder`, the native builder: JVM options are dropped except the heap size, names of builder classes get the `tn` prefix, and paths of the GraalVM's builder jars and C libraries point to the plug-in's copies.
+2. It turns that command into one for `bin/tnbuilder`, the native builder: JVM options are dropped except the heap size, names of builder classes get the `tn` prefix, and paths of the GraalVM's builder jars and C libraries point to the plug-in's copies. The builder arguments and long path lists go into temporary files (`--image-args-file=` and `-Dtncrema.properties=`), because Windows limits command lines to 32,767 characters.
 3. The native builder reads the JDK's classes from its own copy in `jdk/`, loads the application with Crema, and writes the image.
 
 | In the plug-in | Content |
 |---|---|
-| `native-image-crema` | The launcher |
+| `native-image-crema` | The launcher (a Python script; `native-image-crema.cmd` runs it on Windows) |
 | `bin/tnbuilder` | The native builder |
 | `jars`, `guestjars`, `generated` | Class files of the relocated builder, which it analyzes as part of each image |
 | `clibraries` | C libraries and headers that match the builder |
