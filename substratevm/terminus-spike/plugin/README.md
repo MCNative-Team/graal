@@ -29,6 +29,9 @@ hello.exe
 
 The Windows plug-in uses the Serial GC: the instructions for the G1 library below cover Linux only.
 
+With the Serial GC, the builder ignores `-J-XX:GCTimeRatio` (a G1 option) and other `-XX` options it does not
+have: the plug-in lists the builder's options in `bin/tnbuilder.flags`.
+
 Without options, the builder gets the same memory limit as with `native-image`: the amount shown under
 "Build resources" in the build output. The builder uses G1, which grows its heap to spend at most
 about 10% of the time in garbage collection (`-XX:GCTimeRatio=9`), not up to the limit. To use less
