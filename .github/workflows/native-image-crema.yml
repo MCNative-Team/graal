@@ -3,6 +3,7 @@ name: native-image-crema
 on:
   push:
     tags: ['crema-*']
+    branches: [analysis-graph-memory]
   workflow_dispatch:
 
 permissions:
