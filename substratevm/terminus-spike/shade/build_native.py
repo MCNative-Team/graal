@@ -16,7 +16,7 @@ import zipfile
 S = os.path.dirname(os.path.abspath(__file__))
 SPIKE = os.path.dirname(S)
 sys.path.insert(0, S)
-from tnplatform import default_jdk, mx_command, run, tool, write_argfile  # noqa: E402
+from tnplatform import WINDOWS, default_jdk, mx_command, run, tool, write_argfile  # noqa: E402
 
 SKIP = re.compile(r'\.(hotspot|hostvmaccess|truffle)(\.|$)|^tn\.jdk\.graal\.compiler\.libgraal(\.|$)')
 JDKMODULES = ['java.base', 'java.instrument', 'java.logging', 'java.management', 'java.sql', 'java.xml', 'jdk.jfr', 'jdk.management',
@@ -25,6 +25,9 @@ JDKMODULES = ['java.base', 'java.instrument', 'java.logging', 'java.management',
               'java.security.sasl', 'java.smartcardio', 'java.transaction.xa', 'java.xml.crypto',
               'jdk.charsets', 'jdk.crypto.cryptoki', 'jdk.httpserver', 'jdk.management.jfr', 'jdk.naming.dns', 'jdk.naming.rmi', 'jdk.net',
               'jdk.security.auth', 'jdk.security.jgss']
+if WINDOWS:
+    # Windows-only (SunMSCAPI provider). A partly included module leaves static fields such as CKeyStore.debug without values.
+    JDKMODULES.append('jdk.crypto.mscapi')
 LOCALIZATION = ['-H:+AddAllCharsets', '-H:+IncludeAllLocales',
                 '-H:IgnorePreserveForClasses=java.util.ListResourceBundle,sun.util.resources.OpenListResourceBundle,'
                 'sun.util.resources.ParallelListResourceBundle,sun.util.resources.TimeZoneNamesBundle,sun.util.resources.LocaleNamesBundle']
