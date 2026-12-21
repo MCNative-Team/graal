@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  G1_LABSJDK_COMMIT: 0ed1cbc27800741c35cee389f82782e792a95c9f
+
 jobs:
   plugin:
     name: Build plug-in (linux-x64)
@@ -28,6 +31,7 @@ jobs:
           echo "W=/mnt/crema-work" >> $GITHUB_ENV
           echo "OUT=/mnt/crema-out" >> $GITHUB_ENV
           echo "LANG=en_US.UTF-8" >> $GITHUB_ENV
+          echo "SVM_GC_TARGETS=build_product_cr_a" >> $GITHUB_ENV
 
       - name: Add swap
         run: |
@@ -48,6 +52,12 @@ jobs:
           ref: ${{ env.MX_VERSION }}
           path: mx
 
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: graalvm/labs-openjdk
+          ref: ${{ env.G1_LABSJDK_COMMIT }}
+          path: labs-openjdk
+
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
@@ -56,6 +66,13 @@ jobs:
         run: |
           mkdir jdk-dl
           $MX --java-home= fetch-jdk --jdk-id labsjdk-ce-latest --to jdk-dl --alias $JAVA_HOME
+
+      - name: Build G1 library
+        run: |
+          $MX --java-home $JAVA_HOME -p labs-openjdk build
+          mkdir -p $W
+          cp -r labs-openjdk/mxbuild/linux-amd64/SVM_G1GC/linux-amd64 $W/g1lib
+          ls -la $W/g1lib $W/g1lib/include
 
       - name: Build GraalVM
         working-directory: substratevm
@@ -75,11 +92,11 @@ jobs:
 
       - name: Compile native builder
         working-directory: substratevm
-        run: TN_OUTER_JAVA_HOME=$JAVA_HOME terminus-spike/shade/build-native.sh $W -O2 -J-Xmx12g
+        run: TN_OUTER_JAVA_HOME=$JAVA_HOME terminus-spike/shade/build-native.sh $W -O2 --gc=G1 -H:CLibraryPath=$W/g1lib -J-Xmx12g
 
       - name: Package plug-in
         working-directory: substratevm
-        run: terminus-spike/plugin/package.sh $G $W $OUT/native-image-crema
+        run: terminus-spike/plugin/package.sh $G $W $OUT/native-image-crema $W/g1lib
 
       - name: Smoke test
         run: |
@@ -87,6 +104,9 @@ jobs:
           GRAALVM_HOME=$G $OUT/native-image-crema/native-image-crema -J-Xmx2g \
             -cp ${{ github.workspace }}/substratevm/terminus-spike/targets/hello/classes Hello
           ./hello
+          GRAALVM_HOME=$G $OUT/native-image-crema/native-image-crema -J-Xmx2g --gc=G1 \
+            -cp ${{ github.workspace }}/substratevm/terminus-spike/targets/hello/classes -o hello-g1 Hello
+          ./hello-g1 -XX:+PrintGC
 
       - name: Archive
         run: |
@@ -124,6 +144,7 @@ jobs:
           "MX=${{ github.workspace }}\mx\mx.cmd" >> $env:GITHUB_ENV
           "MX_GIT_CACHE=refcache" >> $env:GITHUB_ENV
           "MX_VERSION=$((Get-Content common.json | ConvertFrom-Json).mx_version)" >> $env:GITHUB_ENV
+          "SVM_GC_TARGETS=build_product_cr_a" >> $env:GITHUB_ENV
           New-Item -ItemType Directory -Force $env:W, $env:OUT | Out-Null
 
       # The outer build peaks at about 14 GB; the runner has 16 GB.
@@ -139,6 +160,12 @@ jobs:
           repository: graalvm/mx
           ref: ${{ env.MX_VERSION }}
           path: mx
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: graalvm/labs-openjdk
+          ref: ${{ env.G1_LABSJDK_COMMIT }}
+          path: labs-openjdk
 
       - uses: actions/setup-python@v7.1.0
         with:
@@ -157,6 +184,13 @@ jobs:
           New-Item -ItemType Directory jdk-dl | Out-Null
           & $env:MX --java-home= fetch-jdk --jdk-id labsjdk-ce-latest --to jdk-dl --alias $env:JAVA_HOME
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build G1 library
+        run: |
+          & $env:MX --java-home $env:JAVA_HOME -p labs-openjdk build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -Recurse labs-openjdk\mxbuild\windows-amd64\SVM_G1GC\windows-amd64 "$env:W\g1lib"
+          Get-ChildItem -Recurse "$env:W\g1lib"
 
       - name: Build GraalVM
         working-directory: substratevm
@@ -186,13 +220,13 @@ jobs:
         working-directory: substratevm
         run: |
           $env:TN_OUTER_JAVA_HOME = $env:JAVA_HOME
-          python terminus-spike\shade\build_native.py $env:W -O2 -J-Xmx12g
+          python terminus-spike\shade\build_native.py $env:W -O2 --gc=G1 "-H:CLibraryPath=$env:W\g1lib" -J-Xmx12g
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package plug-in
         working-directory: substratevm
         run: |
-          python terminus-spike\plugin\package.py $env:G $env:W "$env:OUT\native-image-crema"
+          python terminus-spike\plugin\package.py $env:G $env:W "$env:OUT\native-image-crema" "$env:W\g1lib"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Smoke test
@@ -203,6 +237,10 @@ jobs:
           & "$env:OUT\native-image-crema\native-image-crema.cmd" -J-Xmx2g -cp "${{ github.workspace }}\substratevm\terminus-spike\targets\hello\classes" Hello
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\hello.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:OUT\native-image-crema\native-image-crema.cmd" -J-Xmx2g --gc=G1 -cp "${{ github.workspace }}\substratevm\terminus-spike\targets\hello\classes" -o hello-g1 Hello
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\hello-g1.exe -XX:+PrintGC
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Archive
