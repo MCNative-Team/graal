@@ -17,8 +17,8 @@ public final class TnOuterFeature implements Feature {
         cut(access, "jdk.vm.ci.runtime.JVMCI", "runtime");
         cut(access, "jdk.vm.ci.hotspot.HotSpotJVMCIRuntime", "instance");
         DESKTOP_FIELDS.forEach((className, fields) -> fields.forEach(field -> cut(access, className, field)));
-        cut(access, "java.lang.invoke.LambdaForm", "DEBUG_NAMES");
-        cut(access, "java.lang.invoke.LambdaForm", "DEBUG_NAME_COUNTERS");
+        cutAliased(access, "java.lang.invoke.LambdaForm", "DEBUG_NAMES");
+        cutAliased(access, "java.lang.invoke.LambdaForm", "DEBUG_NAME_COUNTERS");
         registerJdkStaticFields(access);
         keepJvmciConstants(access);
         for (java.lang.reflect.Method m : Diagnostics.class.getDeclaredMethods()) {
@@ -246,6 +246,32 @@ public final class TnOuterFeature implements Feature {
         try {
             Field field = Class.forName(className).getDeclaredField(fieldName);
             access.registerFieldValueTransformer(field, (receiver, originalValue) -> null);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Like {@link #cut}, for a field that already has a transformer from an {@code @Alias}. The class
+     * file dump flags of the outer build enable debug names, and the substitution of LambdaForm then
+     * leaves empty maps in the image. That would keep debug names enabled in the native builder and
+     * in the images it builds, so the maps must be null.
+     */
+    @SuppressWarnings("unchecked")
+    private static void cutAliased(BeforeAnalysisAccess access, String className, String fieldName) {
+        try {
+            Field field = Class.forName(className).getDeclaredField(fieldName);
+            var analysisField = ((com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl) access).getMetaAccess().lookupJavaField(field);
+            if (analysisField.getFieldValueInterceptor() != null) {
+                throw new IllegalStateException("The value of " + field + " was already read");
+            }
+            var original = com.oracle.svm.util.OriginalFieldProvider.getOriginalField(analysisField);
+            var support = com.oracle.svm.hosted.ameta.FieldValueInterceptionSupport.singleton();
+            Field interceptors = support.getClass().getDeclaredField("fieldValueInterceptors");
+            interceptors.setAccessible(true);
+            ((java.util.Map<Object, Object>) interceptors.get(support)).put(original, new com.oracle.svm.hosted.substitute.FieldValueTransformation(
+                            com.oracle.svm.util.OriginalClassProvider.getOriginalType(original.getType()),
+                            com.oracle.svm.core.fieldvaluetransformer.ConstantValueFieldValueTransformer.defaultValueForField(original)));
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }
