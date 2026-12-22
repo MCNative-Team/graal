@@ -238,7 +238,7 @@ def main():
     if tokens is None:
         sys.stdout.write(dry.stdout)
         if not dry.stdout:
-            fail('native-image --dry-run printed no command')
+            fail(f'native-image --dry-run printed nothing and exited with {dry.returncode & 0xffffffff:#x}: {driver}')
         sys.exit(dry.returncode)
     tmp = tempfile.mkdtemp(prefix='native-image-crema-')
     try:
