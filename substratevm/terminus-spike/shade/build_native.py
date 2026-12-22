@@ -100,6 +100,7 @@ def main():
             '-J-Djdk.invoke.MethodHandle.dumpClassFiles=true', '-J-Djdk.invoke.MethodHandleProxies.dumpClassFiles=true',
             '-J-Djava.lang.invoke.StringConcatFactory.dump=true',
             '-J--add-opens=java.base/java.lang.reflect=ALL-UNNAMED', '-J-Dtncrema.generated=' + os.path.join(W, 'generated'),
+            '-J--add-opens=org.graalvm.nativeimage.builder/com.oracle.svm.hosted.ameta=ALL-UNNAMED',
             '-J--add-opens=java.base/java.lang=ALL-UNNAMED', '-J-Dtncrema.jdkclasses=' + os.path.join(W, 'jdkclasses.txt'),
             '-J-Dtncrema.completemodules=' + ' '.join(JDKMODULES), '-J-Dtncrema.describedservices=' + UNUSED_SERVICES,
             '-cp', outer, '--features=tncrema.TnOuterFeature']
