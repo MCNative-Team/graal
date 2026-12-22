@@ -13,6 +13,7 @@ Environment:
 """
 import os
 import re
+import secrets
 import shlex
 import shutil
 import struct
@@ -213,6 +214,20 @@ def launchable(driver):
     return native, {**os.environ, 'GRAALVM_ARGUMENT_VECTOR_PROGRAM_NAME': driver}
 
 
+def make_temp_dir(prefix):
+    if not WINDOWS:
+        return tempfile.mkdtemp(prefix=prefix)
+    parent = tempfile.gettempdir()
+    for _ in range(100):
+        path = os.path.join(parent, prefix + secrets.token_hex(6))
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f'no free temporary directory name in {parent}')
+
+
 def main():
     global GRAALVM
     with open(os.path.join(PLUGIN, 'graalvm.txt')) as f:
@@ -240,7 +255,7 @@ def main():
         if not dry.stdout:
             fail(f'native-image --dry-run printed nothing and exited with {dry.returncode & 0xffffffff:#x}: {driver}')
         sys.exit(dry.returncode)
-    tmp = tempfile.mkdtemp(prefix='native-image-crema-')
+    tmp = make_temp_dir('native-image-crema-')
     try:
         command, paths, arguments = builder_command(tokens, tmp)
         if os.environ.get('NATIVE_IMAGE_CREMA_VERBOSE') == '1':

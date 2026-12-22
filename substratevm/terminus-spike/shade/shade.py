@@ -162,6 +162,14 @@ def shade(path, outdir, keep_native_image, pool):
     return target, classes
 
 
+def worker_pool():
+    workers = min(8, os.cpu_count() or 1)
+    try:
+        return concurrent.futures.ProcessPoolExecutor(max_workers=workers)
+    except OSError:
+        return concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+
+
 def main():
     args = sys.argv[1:]
     keep_native_image = args[0] == '--keep-native-image'
@@ -169,7 +177,7 @@ def main():
         args = args[1:]
     outdir = args[0]
     os.makedirs(outdir, exist_ok=True)
-    with concurrent.futures.ProcessPoolExecutor(max_workers=min(8, os.cpu_count())) as pool:
+    with worker_pool() as pool:
         for path in args[1:]:
             target, classes = shade(path, outdir, keep_native_image, pool)
             print(f'{classes:6} classes  {target}')
