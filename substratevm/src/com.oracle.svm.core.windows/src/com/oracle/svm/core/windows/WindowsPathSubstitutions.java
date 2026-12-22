@@ -26,6 +26,7 @@ package com.oracle.svm.core.windows;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.AccessMode;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -61,6 +62,12 @@ final class Target_sun_nio_fs_WindowsPath_RealPath {
     native String getPathForWin32Calls() throws Exception;
 
     @Alias
+    native String getPathForExceptionMessage();
+
+    @Alias
+    static native Target_sun_nio_fs_WindowsPath_RealPath toWindowsPath(Path path);
+
+    @Alias
     static native Target_sun_nio_fs_WindowsPath_RealPath createFromNormalizedPath(Target_sun_nio_fs_WindowsFileSystem_RealPath fs, String path);
 }
 
@@ -86,6 +93,52 @@ final class Target_sun_nio_fs_Util_RealPath {
 final class Target_sun_nio_fs_WindowsFileSystemProvider_Access {
 
     @Substitute
+    public void checkAccess(Path obj, AccessMode... modes) throws IOException {
+        Target_sun_nio_fs_WindowsPath_RealPath file = Target_sun_nio_fs_WindowsPath_RealPath.toWindowsPath(obj);
+        boolean r = false;
+        boolean w = false;
+        boolean x = false;
+        for (AccessMode mode : modes) {
+            switch (mode) {
+                case READ -> r = true;
+                case WRITE -> w = true;
+                case EXECUTE -> x = true;
+            }
+        }
+        if (!(r || w || x)) {
+            try {
+                Target_sun_nio_fs_WindowsFileAttributes_Access.get(file, true);
+                return;
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                SubstrateUtil.cast(e, Target_sun_nio_fs_WindowsException_Access.class).rethrowAsIOException(file);
+                return;
+            }
+        }
+        if (!w && !x) {
+            checkReadAccess(file);
+            return;
+        }
+        int mask = 0;
+        if (r) {
+            mask |= WindowsPathSubstitutions.FILE_READ_DATA;
+        }
+        if (w) {
+            mask |= WindowsPathSubstitutions.FILE_WRITE_DATA;
+        }
+        if (x) {
+            mask |= WindowsPathSubstitutions.FILE_EXECUTE;
+        }
+        if (!hasDesiredAccess(file, mask)) {
+            throw new AccessDeniedException(file.getPathForExceptionMessage(), null, "Permissions does not allow requested access");
+        }
+    }
+
+    @Alias
+    private native void checkReadAccess(Target_sun_nio_fs_WindowsPath_RealPath file) throws IOException;
+
+    @Substitute
     private static boolean hasDesiredAccess(Target_sun_nio_fs_WindowsPath_RealPath file, int rights) throws IOException {
         try {
             long handle = Target_sun_nio_fs_WindowsNativeDispatcher_Access.createFile(file.getPathForWin32Calls(), rights,
@@ -98,7 +151,7 @@ final class Target_sun_nio_fs_WindowsFileSystemProvider_Access {
         } catch (Exception e) {
             Target_sun_nio_fs_WindowsException_Access error = SubstrateUtil.cast(e, Target_sun_nio_fs_WindowsException_Access.class);
             int code = error.lastError();
-            if (code == WindowsPathSubstitutions.ERROR_ACCESS_DENIED) {
+            if (code == WindowsPathSubstitutions.ERROR_ACCESS_DENIED || code == WindowsPathSubstitutions.ERROR_WRITE_PROTECT) {
                 return false;
             }
             if (code == WindowsPathSubstitutions.ERROR_SHARING_VIOLATION) {
@@ -122,6 +175,13 @@ final class Target_sun_nio_fs_WindowsNativeDispatcher_Access {
     static native void closeHandle(long handle);
 }
 
+@TargetClass(className = "sun.nio.fs.WindowsFileAttributes")
+final class Target_sun_nio_fs_WindowsFileAttributes_Access {
+
+    @Alias
+    static native Target_sun_nio_fs_WindowsFileAttributes_Access get(Target_sun_nio_fs_WindowsPath_RealPath path, boolean followLinks) throws Exception;
+}
+
 @TargetClass(className = "sun.nio.fs.WindowsException")
 final class Target_sun_nio_fs_WindowsException_Access {
 
@@ -133,12 +193,16 @@ final class Target_sun_nio_fs_WindowsException_Access {
 }
 
 public final class WindowsPathSubstitutions {
+    static final int FILE_READ_DATA = 0x0001;
+    static final int FILE_WRITE_DATA = 0x0002;
+    static final int FILE_EXECUTE = 0x0020;
     static final int FILE_SHARE_READ = 0x00000001;
     static final int FILE_SHARE_WRITE = 0x00000002;
     static final int FILE_SHARE_DELETE = 0x00000004;
     static final int OPEN_EXISTING = 3;
     static final int FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     static final int ERROR_ACCESS_DENIED = 5;
+    static final int ERROR_WRITE_PROTECT = 19;
     static final int ERROR_SHARING_VIOLATION = 32;
 
     private WindowsPathSubstitutions() {
