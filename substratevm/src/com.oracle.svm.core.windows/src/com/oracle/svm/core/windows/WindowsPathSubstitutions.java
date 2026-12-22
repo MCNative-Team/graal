@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
+import com.oracle.svm.core.annotate.TargetElement;
 import com.oracle.svm.shared.util.SubstrateUtil;
 
 @TargetClass(className = "sun.nio.fs.WindowsPath")
@@ -57,6 +58,9 @@ final class Target_sun_nio_fs_WindowsPath_RealPath {
     native Target_sun_nio_fs_WindowsFileSystem_RealPath getFileSystem();
 
     @Alias
+    native String getPathForWin32Calls() throws Exception;
+
+    @Alias
     static native Target_sun_nio_fs_WindowsPath_RealPath createFromNormalizedPath(Target_sun_nio_fs_WindowsFileSystem_RealPath fs, String path);
 }
 
@@ -78,5 +82,65 @@ final class Target_sun_nio_fs_Util_RealPath {
     static native boolean followLinks(LinkOption... options);
 }
 
+@TargetClass(className = "sun.nio.fs.WindowsFileSystemProvider")
+final class Target_sun_nio_fs_WindowsFileSystemProvider_Access {
+
+    @Substitute
+    private static boolean hasDesiredAccess(Target_sun_nio_fs_WindowsPath_RealPath file, int rights) throws IOException {
+        try {
+            long handle = Target_sun_nio_fs_WindowsNativeDispatcher_Access.createFile(file.getPathForWin32Calls(), rights,
+                            WindowsPathSubstitutions.FILE_SHARE_READ | WindowsPathSubstitutions.FILE_SHARE_WRITE | WindowsPathSubstitutions.FILE_SHARE_DELETE,
+                            WindowsPathSubstitutions.OPEN_EXISTING, WindowsPathSubstitutions.FILE_FLAG_BACKUP_SEMANTICS);
+            Target_sun_nio_fs_WindowsNativeDispatcher_Access.closeHandle(handle);
+            return true;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            Target_sun_nio_fs_WindowsException_Access error = SubstrateUtil.cast(e, Target_sun_nio_fs_WindowsException_Access.class);
+            int code = error.lastError();
+            if (code == WindowsPathSubstitutions.ERROR_ACCESS_DENIED) {
+                return false;
+            }
+            if (code == WindowsPathSubstitutions.ERROR_SHARING_VIOLATION) {
+                return true;
+            }
+            error.rethrowAsIOException(file);
+            return false;
+        }
+    }
+}
+
+@TargetClass(className = "sun.nio.fs.WindowsNativeDispatcher")
+final class Target_sun_nio_fs_WindowsNativeDispatcher_Access {
+
+    @Alias
+    @TargetElement(name = "CreateFile")
+    static native long createFile(String path, int dwDesiredAccess, int dwShareMode, int dwCreationDisposition, int dwFlagsAndAttributes) throws Exception;
+
+    @Alias
+    @TargetElement(name = "CloseHandle")
+    static native void closeHandle(long handle);
+}
+
+@TargetClass(className = "sun.nio.fs.WindowsException")
+final class Target_sun_nio_fs_WindowsException_Access {
+
+    @Alias
+    native int lastError();
+
+    @Alias
+    native void rethrowAsIOException(Target_sun_nio_fs_WindowsPath_RealPath file) throws IOException;
+}
+
 public final class WindowsPathSubstitutions {
+    static final int FILE_SHARE_READ = 0x00000001;
+    static final int FILE_SHARE_WRITE = 0x00000002;
+    static final int FILE_SHARE_DELETE = 0x00000004;
+    static final int OPEN_EXISTING = 3;
+    static final int FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    static final int ERROR_ACCESS_DENIED = 5;
+    static final int ERROR_SHARING_VIOLATION = 32;
+
+    private WindowsPathSubstitutions() {
+    }
 }
