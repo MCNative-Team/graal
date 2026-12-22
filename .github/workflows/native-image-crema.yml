@@ -133,6 +133,7 @@ jobs:
     env:
       MX_PYTHON: python
       PYTHONIOENCODING: utf-8
+      NATIVE_IMAGES: native-image
       W: D:\crema-work
       OUT: D:\crema-out
     steps:
@@ -200,6 +201,7 @@ jobs:
           $G = (& $env:MX --java-home $env:JAVA_HOME graalvm-home | Select-Object -Last 1).Trim().Replace('/', '\')
           "G=$G" >> $env:GITHUB_ENV
           & "$G\bin\java.exe" --version
+          if (-not (Test-Path "$G\lib\svm\bin\native-image.exe")) { Write-Error "no native native-image.exe in $G"; exit 1 }
 
       - name: Relocate builder
         working-directory: substratevm
