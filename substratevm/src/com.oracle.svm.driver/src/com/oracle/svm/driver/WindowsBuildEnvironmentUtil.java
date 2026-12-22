@@ -25,9 +25,11 @@
 package com.oracle.svm.driver;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
@@ -126,11 +128,27 @@ class WindowsBuildEnvironmentUtil {
     }
 
     private static boolean isCCompilerOnPath() {
-        try {
-            return Runtime.getRuntime().exec(new String[]{"cmd.exe", "/c", "where", "cl.exe"}).waitFor() == 0;
-        } catch (IOException | InterruptedException e) {
-            throw NativeImage.showError("Failed to check for 'cl.exe'.", e);
+        String path = System.getenv("PATH");
+        if (path == null) {
+            return false;
         }
+        for (String entry : path.split(File.pathSeparator)) {
+            String directory = entry.strip();
+            if (directory.length() > 1 && directory.startsWith("\"") && directory.endsWith("\"")) {
+                directory = directory.substring(1, directory.length() - 1);
+            }
+            if (directory.isEmpty()) {
+                continue;
+            }
+            try {
+                if (Files.isRegularFile(Paths.get(directory, "cl.exe"))) {
+                    return true;
+                }
+            } catch (InvalidPathException e) {
+                continue;
+            }
+        }
+        return false;
     }
 
     private static boolean isRegularReadableFile(Path location) {
