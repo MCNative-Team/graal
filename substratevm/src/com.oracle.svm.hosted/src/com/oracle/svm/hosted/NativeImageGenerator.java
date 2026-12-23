@@ -889,8 +889,8 @@ public class NativeImageGenerator {
                     HostedImageLayerBuildingSupport.singleton().archiveLayer();
                 }
             }
-            reporter.printCreationEnd(image.getImageFileSize(), heap.getCurrentLayerObjectCount(), image.getImageHeapSize(), image.getCodeSize(), numCompilations, image.getDebugInfoSize(),
-                            imageDiskFileSize);
+            reporter.printCreationEnd(image.getImageFileSize(), heap.getCurrentLayerObjectCount(), image.getImageHeapSize(), image.getImageHeapSizeInFile(), image.getCodeSize(), numCompilations,
+                            image.getDebugInfoSize(), imageDiskFileSize);
             if (ImageSingletons.contains(HostedHeapDumpHandler.class)) {
                 HostedHeapDumpHandler.singleton().dumpBuildEnd();
             }

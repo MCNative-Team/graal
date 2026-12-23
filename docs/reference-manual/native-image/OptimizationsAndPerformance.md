@@ -24,6 +24,17 @@ The following table provides an overview of the different optimization levels an
 | `-O2` | Advanced | **Default:** Aims for good performance at a reasonable file size. |
 | `-O3` | All | Aims for the best performance at the cost of longer build times. Used automatically by Oracle GraalVM for [PGO builds](guides/optimize-native-executable-with-pgo.md) (`--pgo` option). `-O3` and `-O2` are identical in GraalVM Community Edition. |
 
+### Compressing the Image Heap
+
+Use the experimental option `-H:+CompressImageHeap` (together with `-H:+UnlockExperimentalVMOptions`) to compress the [image heap](BuildOutput.md#glossary-image-heap) in the binary.
+This reduces the file size, in particular if the image heap is large, but has the following costs:
+
+* Each isolate decompresses the whole image heap when it starts, which increases the startup time.
+* The whole image heap uses private memory. Without compression, the operating system loads pages of the image heap on demand on Linux and Windows, and shares unmodified pages between isolates and processes.
+
+The option does not reduce the size further if you compress the binary itself, for example when you distribute it in an archive.
+It is not supported for layered images.
+
 ### Profile-Guided Optimization for Improved Throughput
 
 Consider using Profile-Guided Optimization (PGO) to optimize your application for improved throughput.

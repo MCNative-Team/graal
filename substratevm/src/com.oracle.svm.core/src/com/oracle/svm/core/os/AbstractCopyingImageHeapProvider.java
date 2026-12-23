@@ -81,7 +81,7 @@ public abstract class AbstractCopyingImageHeapProvider extends AbstractImageHeap
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             result = initializeLayeredImageByCopying(imageHeap, imageHeapEnd, pageSize);
         } else {
-            result = initializeImageHeapByCopying(imageHeap, getImageHeapSizeInFile(), pageSize, IMAGE_HEAP_BEGIN.get(), IMAGE_HEAP_WRITABLE_BEGIN.get(), IMAGE_HEAP_WRITABLE_END.get());
+            result = initializeImageHeap(imageHeap, pageSize);
         }
         if (result != CEntryPointErrors.NO_ERROR) {
             freeImageHeap(selfReservedHeapBase);
@@ -95,6 +95,11 @@ public abstract class AbstractCopyingImageHeapProvider extends AbstractImageHeap
         imageHeapEndOut.write(imageHeapEnd);
 
         return CEntryPointErrors.NO_ERROR;
+    }
+
+    @Uninterruptible(reason = "Called during isolate initialization.")
+    protected int initializeImageHeap(Pointer imageHeap, UnsignedWord pageSize) {
+        return initializeImageHeapByCopying(imageHeap, getImageHeapSizeInFile(), pageSize, IMAGE_HEAP_BEGIN.get(), IMAGE_HEAP_WRITABLE_BEGIN.get(), IMAGE_HEAP_WRITABLE_END.get());
     }
 
     @Uninterruptible(reason = "Called during isolate initialization.")
@@ -130,7 +135,7 @@ public abstract class AbstractCopyingImageHeapProvider extends AbstractImageHeap
     }
 
     @Uninterruptible(reason = "Called during isolate initialization.")
-    private int initializeImageHeapByCopying(Pointer imageHeap, UnsignedWord imageHeapSize, UnsignedWord pageSize, Word heapBeginSym, Word heapWritableSym, Word heapWritableEndSym) {
+    protected final int initializeImageHeapByCopying(Pointer imageHeap, UnsignedWord imageHeapSize, UnsignedWord pageSize, Word heapBeginSym, Word heapWritableSym, Word heapWritableEndSym) {
         int result = commitAndCopyMemory(heapBeginSym, imageHeapSize, imageHeap);
         if (result != CEntryPointErrors.NO_ERROR) {
             return result;

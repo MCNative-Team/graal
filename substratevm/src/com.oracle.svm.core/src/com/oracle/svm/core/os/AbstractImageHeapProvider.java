@@ -124,6 +124,10 @@ public abstract class AbstractImageHeapProvider implements ImageHeapProvider {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static UnsignedWord getImageHeapSizeInFile() {
         VMError.guarantee(!ImageLayerBuildingSupport.buildingImageLayer());
+        if (SubstrateOptions.CompressImageHeap.getValue()) {
+            /* The symbols for the image heap boundaries do not exist. */
+            return CompressedImageHeapProvider.getUncompressedImageHeapSize();
+        }
         UnsignedWord result = getImageHeapSizeInFile(IMAGE_HEAP_BEGIN.get(), IMAGE_HEAP_END.get());
         assert UnsignedUtils.isAMultiple(result, Word.unsigned(SubstrateOptions.getPageSize()));
         return result;

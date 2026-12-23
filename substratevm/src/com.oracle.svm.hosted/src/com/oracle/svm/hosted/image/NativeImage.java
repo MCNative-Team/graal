@@ -97,6 +97,7 @@ import com.oracle.svm.guest.staging.meta.MethodOffset;
 import com.oracle.svm.guest.staging.meta.MethodPointer;
 import com.oracle.svm.guest.staging.meta.MethodRef;
 import com.oracle.svm.core.meta.MethodRefSupport;
+import com.oracle.svm.core.os.CompressedImageHeapProvider;
 import com.oracle.svm.core.os.ImageHeapProvider;
 import com.oracle.svm.core.pltgot.PLTGOTConfiguration;
 import com.oracle.svm.core.reflect.SubstrateAccessor;
@@ -164,6 +165,8 @@ public abstract class NativeImage extends AbstractImage {
     private Section roDataSection;
     private Section rwDataSection;
     private Section heapSection;
+    /** Number of bytes that the image heap takes up in the object file. */
+    private long imageHeapSizeInFile;
 
     protected final PECOFFLayerForwardReferenceSupport pecoffForwardRefs;
 
@@ -578,13 +581,18 @@ public abstract class NativeImage extends AbstractImage {
                             "The size of the image heap is %s and therefore too large. It must be smaller than %s. This can happen when very large resource files are included in the image or a build time initialized class creates a large cache.",
                             ByteFormattingUtil.bytesToHuman(imageHeapSize),
                             ByteFormattingUtil.bytesToHuman(Integer.MAX_VALUE));
-            ProgbitsSectionImpl heapSectionImpl = new BasicProgbitsSectionImpl(heapSectionBuffer.getBackingArray());
-            boolean readOnlyHeapSection = SubstrateOptions.ReadOnlyImageHeapSection.getValue();
-            if (readOnlyHeapSection && (objectFile.getFormat() != ObjectFile.Format.PECOFF || ImageLayerBuildingSupport.buildingImageLayer())) {
-                throw UserError.abort("%s is only supported for PE/COFF images that are not layered.", SubstrateOptionsParser.commandArgument(SubstrateOptions.ReadOnlyImageHeapSection, "+"));
-            }
+            /*
+             * When compressing the image heap, this section only has the relocatable partition. See
+             * CompressedImageHeapProvider.
+             */
+            boolean compressHeap = SubstrateOptions.CompressImageHeap.getValue();
+            int relocatableOffset = NumUtil.safeToInt(heapLayout.getReadOnlyRelocatableOffset() - heapLayout.getStartOffset());
+            int relocatableSize = NumUtil.safeToInt(heapLayout.getReadOnlyRelocatableSize());
+            /* Avoid an empty section, which would be a NOBITS section. */
+            byte[] heapSectionContent = compressHeap ? new byte[Math.max(relocatableSize, wordSize)] : heapSectionBuffer.getBackingArray();
+            ProgbitsSectionImpl heapSectionImpl = new BasicProgbitsSectionImpl(heapSectionContent);
             // Note: On isolate startup the read only part of the heap will be set up as such.
-            heapSection = objectFile.newProgbitsSection(SectionName.SVM_HEAP.getFormatDependentName(objectFile.getFormat()), pageSize, !readOnlyHeapSection, false, heapSectionImpl);
+            heapSection = objectFile.newProgbitsSection(SectionName.SVM_HEAP.getFormatDependentName(objectFile.getFormat()), pageSize, true, false, heapSectionImpl);
             objectFile.createDefinedSymbol(heapSection.getName(), heapSection, 0, 0, false, false, false);
 
             long sectionOffsetOfARelocatablePointer = writer.writeHeap(debug, heapSectionBuffer);
@@ -609,20 +617,12 @@ public abstract class NativeImage extends AbstractImage {
             }
             assert ImageLayerBuildingSupport.buildingSharedLayer() || heapLayout.getWritablePatchedSize() == 0 : "The writable patched section is used only in shared layers";
 
-            defineDataSymbol(Isolates.IMAGE_HEAP_BEGIN_SYMBOL_NAME, heapSection, 0);
-            defineDataSymbol(Isolates.IMAGE_HEAP_END_SYMBOL_NAME, heapSection, imageHeapSize);
-            defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getReadOnlyRelocatableOffset() - heapLayout.getStartOffset());
-            defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_END_SYMBOL_NAME, heapSection,
-                            heapLayout.getReadOnlyRelocatableOffset() + heapLayout.getReadOnlyRelocatableSize() - heapLayout.getStartOffset());
-            if (!ImageLayerBuildingSupport.buildingImageLayer()) {
-                /* Layered native-image builds do not use this symbol. */
-                defineDataSymbol(Isolates.IMAGE_HEAP_A_RELOCATABLE_POINTER_SYMBOL_NAME, heapSection, sectionOffsetOfARelocatablePointer);
+            if (compressHeap) {
+                defineCompressedHeap(heapSectionBuffer, heapSectionContent, relocatableOffset, relocatableSize, pageSize);
+            } else {
+                imageHeapSizeInFile = imageHeapSize;
+                defineHeapSymbols(imageHeapSize, sectionOffsetOfARelocatablePointer);
             }
-            defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getWritableOffset() - heapLayout.getStartOffset());
-            defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_END_SYMBOL_NAME, heapSection, heapLayout.getWritableOffset() + heapLayout.getWritableSize() - heapLayout.getStartOffset());
-            defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_PATCHED_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getWritablePatchedOffset() - heapLayout.getStartOffset());
-            defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_PATCHED_END_SYMBOL_NAME, heapSection,
-                            heapLayout.getWritablePatchedOffset() + heapLayout.getWritablePatchedSize() - heapLayout.getStartOffset());
 
             /*
              * PE/COFF DLLs cannot leave ordinary prior-layer method symbols unresolved. Delayed
@@ -647,7 +647,7 @@ public abstract class NativeImage extends AbstractImage {
             markRelocationSitesFromBuffer(textBuffer, textImpl);
             markRelocationSitesFromBuffer(roDataBuffer, roDataImpl);
             markRelocationSitesFromBuffer(rwDataBuffer, rwDataImpl);
-            markRelocationSitesFromBuffer(heapSectionBuffer, heapSectionImpl);
+            markRelocationSitesFromBuffer(heapSectionBuffer, heapSectionImpl, compressHeap ? relocatableOffset : 0);
 
             if (pecoffForwardRefs != null) {
                 pecoffForwardRefs.populateFixupSection();
@@ -660,8 +660,53 @@ public abstract class NativeImage extends AbstractImage {
         }
     }
 
+    private void defineHeapSymbols(long imageHeapSize, long sectionOffsetOfARelocatablePointer) {
+        defineDataSymbol(Isolates.IMAGE_HEAP_BEGIN_SYMBOL_NAME, heapSection, 0);
+        defineDataSymbol(Isolates.IMAGE_HEAP_END_SYMBOL_NAME, heapSection, imageHeapSize);
+        defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getReadOnlyRelocatableOffset() - heapLayout.getStartOffset());
+        defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_END_SYMBOL_NAME, heapSection,
+                        heapLayout.getReadOnlyRelocatableOffset() + heapLayout.getReadOnlyRelocatableSize() - heapLayout.getStartOffset());
+        if (!ImageLayerBuildingSupport.buildingImageLayer()) {
+            /* Layered native-image builds do not use this symbol. */
+            defineDataSymbol(Isolates.IMAGE_HEAP_A_RELOCATABLE_POINTER_SYMBOL_NAME, heapSection, sectionOffsetOfARelocatablePointer);
+        }
+        defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getWritableOffset() - heapLayout.getStartOffset());
+        defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_END_SYMBOL_NAME, heapSection, heapLayout.getWritableOffset() + heapLayout.getWritableSize() - heapLayout.getStartOffset());
+        defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_PATCHED_BEGIN_SYMBOL_NAME, heapSection, heapLayout.getWritablePatchedOffset() - heapLayout.getStartOffset());
+        defineDataSymbol(Isolates.IMAGE_HEAP_WRITABLE_PATCHED_END_SYMBOL_NAME, heapSection,
+                        heapLayout.getWritablePatchedOffset() + heapLayout.getWritablePatchedSize() - heapLayout.getStartOffset());
+    }
+
+    /**
+     * Moves the relocatable partition to the regular heap section, and creates another section for
+     * the rest of the image heap in compressed form.
+     */
+    private void defineCompressedHeap(RelocatableBuffer heapBuffer, byte[] heapSectionContent, int relocatableOffset, int relocatableSize, int pageSize) {
+        byte[] uncompressed = heapBuffer.getBackingArray();
+        System.arraycopy(uncompressed, relocatableOffset, heapSectionContent, 0, relocatableSize);
+        Arrays.fill(uncompressed, relocatableOffset, relocatableOffset + relocatableSize, (byte) 0);
+        defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_BEGIN_SYMBOL_NAME, heapSection, 0);
+        defineDataSymbol(Isolates.IMAGE_HEAP_RELOCATABLE_END_SYMBOL_NAME, heapSection, relocatableSize);
+
+        byte[] compressed = ImageHeapCompressor.compress(uncompressed, heapLayout, objectFile.getByteOrder());
+        Section section = objectFile.newProgbitsSection(SectionName.SVM_HEAP_COMPRESSED.getFormatDependentName(objectFile.getFormat()), pageSize, false, false,
+                        new BasicProgbitsSectionImpl(compressed));
+        defineDataSymbol(CompressedImageHeapProvider.COMPRESSED_IMAGE_HEAP_SYMBOL_NAME, section, 0);
+        imageHeapSizeInFile = (long) heapSectionContent.length + compressed.length;
+    }
+
     public void markRelocationSitesFromBuffer(RelocatableBuffer buffer, ProgbitsSectionImpl sectionImpl) {
-        buffer.forEachRelocation((info, offset) -> {
+        markRelocationSitesFromBuffer(buffer, sectionImpl, 0);
+    }
+
+    /**
+     * @param sectionStart the offset in the buffer at which the content of the section starts. All
+     *            relocations in the buffer must be in the section.
+     */
+    private void markRelocationSitesFromBuffer(RelocatableBuffer buffer, ProgbitsSectionImpl sectionImpl, int sectionStart) {
+        buffer.forEachRelocation((info, offsetInBuffer) -> {
+            int offset = offsetInBuffer - sectionStart;
+            VMError.guarantee(offset >= 0 && offset + info.getRelocationSize() <= sectionImpl.getContent().length, "Relocation outside of section: %s", info);
             assert targetDescription.arch instanceof AArch64 || checkEmbeddedOffset(sectionImpl, offset, info);
 
             Object target = info.getTargetObject();
@@ -802,6 +847,7 @@ public abstract class NativeImage extends AbstractImage {
     /** Mark a relocation site for the location of an image heap object. */
     private void markHeapReferenceRelocationSite(ProgbitsSectionImpl sectionImpl, int offset, RelocatableBuffer.Info info, ObjectInfo targetObjectInfo) {
         assert targetDescription.arch instanceof AArch64 || info.getRelocationSize() == 4 || info.getRelocationSize() == 8 : "AMD64 Data relocation size should be 4 or 8 bytes.";
+        VMError.guarantee(!SubstrateOptions.CompressImageHeap.getValue(), "Objects in a compressed image heap do not have a link-time address: %s", targetObjectInfo);
         String targetSectionName = heapSection.getName();
         long relocationAddend = targetObjectInfo.getOffset() + info.getAddend();
         sectionImpl.markRelocationSite(offset, info.getRelocationKind(), targetSectionName, relocationAddend);
@@ -970,6 +1016,11 @@ public abstract class NativeImage extends AbstractImage {
     @Override
     public long getImageHeapSize() {
         return heapLayout.getSize();
+    }
+
+    @Override
+    public long getImageHeapSizeInFile() {
+        return imageHeapSizeInFile;
     }
 
     @Override

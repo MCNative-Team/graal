@@ -609,7 +609,8 @@ public class ProgressReporter {
         this.debugInfoTimer = timer;
     }
 
-    public void printCreationEnd(int imageFileSize, int heapObjectCount, long imageHeapSize, long codeSize, int numCompilations, int debugInfoSize, int imageDiskFileSize) {
+    public void printCreationEnd(int imageFileSize, int heapObjectCount, long uncompressedImageHeapSize, long imageHeapSize, long codeSize, int numCompilations, int debugInfoSize,
+                    int imageDiskFileSize) {
         recordJsonMetric(ImageDetailKey.IMAGE_HEAP_OBJECT_COUNT, heapObjectCount);
         Timer imageTimer = getTimer(TimerCollection.Registry.IMAGE);
         Timer writeTimer = getTimer(TimerCollection.Registry.WRITE);
@@ -626,8 +627,12 @@ public class ProgressReporter {
             }
         }
         recordJsonMetric(ImageDetailKey.IMAGE_HEAP_RESOURCE_COUNT, numResources);
-        l().a(format, ByteFormattingUtil.bytesToHuman(imageHeapSize), ProgressReporterUtils.toPercentage(imageHeapSize, imageFileSize)).doclink("image heap", "#glossary-image-heap").a(
-                        ":%,9d objects and %,d resource%s", heapObjectCount, numResources, numResources == 1 ? "" : "s").println();
+        DirectPrinter heapLine = l().a(format, ByteFormattingUtil.bytesToHuman(imageHeapSize), ProgressReporterUtils.toPercentage(imageHeapSize, imageFileSize)).doclink("image heap", "#glossary-image-heap").a(
+                        ":%,9d objects and %,d resource%s", heapObjectCount, numResources, numResources == 1 ? "" : "s");
+        if (SubstrateOptions.CompressImageHeap.getValue()) {
+            heapLine.a(" (%s uncompressed)", ByteFormattingUtil.bytesToHuman(uncompressedImageHeapSize));
+        }
+        heapLine.println();
         long otherBytes = imageFileSize - codeSize - imageHeapSize;
         if (debugInfoSize > 0) {
             recordJsonMetric(ImageDetailKey.DEBUG_INFO_SIZE, debugInfoSize); // Optional metric

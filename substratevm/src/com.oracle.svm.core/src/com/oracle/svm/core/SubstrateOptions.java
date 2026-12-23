@@ -1834,10 +1834,6 @@ public class SubstrateOptions {
     @Option(help = "Include JNI metadata for preserved types.")//
     public static final HostedOptionKey<Boolean> PreserveIncludesJNI = new HostedOptionKey<>(true);
 
-    @Option(help = "Emit the image heap section of a PE/COFF image without write access, so that loading the image does not commit memory for it. " +
-                    "Isolates always map or copy the image heap, so the loaded section is only read. Not supported for layered images.")//
-    public static final HostedOptionKey<Boolean> ReadOnlyImageHeapSection = new HostedOptionKey<>(false);
-
     @Option(help = "Include the array types of preserved types up to this dimension. With runtime class loading, other array types are created at run time when they are needed.")//
     public static final HostedOptionKey<Integer> PreserveArrayDimensions = new HostedOptionKey<>(2);
 
@@ -1978,6 +1974,14 @@ public class SubstrateOptions {
     @Option(help = "Allow all instantiated types to be allocated via Unsafe.allocateInstance().", type = OptionType.Expert, //
                     deprecated = true, deprecationMessage = "ThrowMissingRegistrationErrors is the preferred way of configuring this on a per-type level.") //
     public static final HostedOptionKey<Boolean> AllowUnsafeAllocationOfAllInstantiatedTypes = new HostedOptionKey<>(null);
+
+    @Option(help = "Compress the image heap in the image file. This reduces the file size, but each isolate decompresses the whole image heap when it starts, " +
+                    "so startup takes longer and the image heap uses private memory instead of memory that is backed by the image file. Not supported for layered images.")//
+    public static final HostedOptionKey<Boolean> CompressImageHeap = new HostedOptionKey<>(false, key -> {
+        if (key.getValue() && ImageLayerBuildingSupport.buildingImageLayer()) {
+            throw UserError.invalidOptionValue(key, key.getValue(), "Compressing the image heap is not supported for layered images.");
+        }
+    });
 
     @Option(help = "Enable fallback to mremap for initializing the image heap.")//
     public static final HostedOptionKey<Boolean> MremapImageHeap = new HostedOptionKey<>(true, key -> {

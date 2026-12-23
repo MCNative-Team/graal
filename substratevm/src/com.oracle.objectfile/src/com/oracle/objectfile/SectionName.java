@@ -88,6 +88,8 @@ public abstract class SectionName {
     public static final SectionName TEXT = new ProgbitsSectionName("text");
     public static final SectionName BSS = new NobitsSectionName("bss");
     public static final SectionName SVM_HEAP = new ProgbitsSectionName("svm_heap");
+    /* PE images truncate names to 8 characters, so this must differ from SVM_HEAP before that. */
+    public static final SectionName SVM_HEAP_COMPRESSED = new ProgbitsSectionName("svm_lz4");
     // proprietary
     public static final SectionName APPLE_NAMES = new ProgbitsSectionName("apple_names");
     public static final SectionName APPLE_TYPES = new ProgbitsSectionName("apple_types");

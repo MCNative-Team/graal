@@ -175,6 +175,9 @@ public final class CEntryPointErrors {
     @Description("An invalid isolate was passed as an argument.") //
     public static final int INVALID_ISOLATE_ARGUMENT = 34;
 
+    @Description("Decompressing the image heap failed.") //
+    public static final int DECOMPRESS_HEAP_FAILED = 35;
+
     public static String getDescription(int code) {
         String result = null;
         if (code >= 0 && code < DESCRIPTIONS.length) {
