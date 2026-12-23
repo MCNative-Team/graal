@@ -43,6 +43,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.FileVisitOption;
@@ -308,6 +309,9 @@ public final class NativeImageClassLoaderSupport {
     private static Stream<Path> toRealPath(Path p) {
         try {
             return Stream.of(p.toRealPath());
+        } catch (AccessDeniedException e) {
+            Path absolute = p.toAbsolutePath().normalize();
+            return Files.exists(absolute) ? Stream.of(absolute) : Stream.empty();
         } catch (IOException e) {
             return Stream.empty();
         }
