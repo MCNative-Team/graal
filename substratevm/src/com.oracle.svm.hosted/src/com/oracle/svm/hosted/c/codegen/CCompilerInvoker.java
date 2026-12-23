@@ -542,8 +542,15 @@ public abstract class CCompilerInvoker {
         }
         return Arrays.stream(envPath.split(File.pathSeparator))
                         .map(entry -> Paths.get(entry, name))
-                        .filter(p -> Files.isExecutable(p) && !Files.isDirectory(p))
+                        .filter(p -> isExecutableFile(p))
                         .findFirst();
+    }
+
+    private static boolean isExecutableFile(Path path) {
+        if (Files.isDirectory(path)) {
+            return false;
+        }
+        return Files.isExecutable(path) || (OS.WINDOWS.isCurrent() && Files.isRegularFile(path));
     }
 
     public Path getCCompilerPath() {
@@ -560,7 +567,7 @@ public abstract class CCompilerInvoker {
                 throw UserError.abort("Default native-compiler executable '%s' not found via environment variable PATH", executableName);
             }
         }
-        if (Files.isDirectory(compilerPath) || !Files.isExecutable(compilerPath)) {
+        if (!isExecutableFile(compilerPath)) {
             String msgSubject;
             if (userDefinedPath != null) {
                 msgSubject = SubstrateOptionsParser.commandArgument(SubstrateOptions.CCompilerPath, userDefinedPath);

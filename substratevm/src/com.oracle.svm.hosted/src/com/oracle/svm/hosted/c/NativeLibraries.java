@@ -26,6 +26,7 @@ package com.oracle.svm.hosted.c;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -327,7 +328,13 @@ public final class NativeLibraries {
     }
 
     private static Path getPlatformDependentJDKStaticLibraryPath() throws IOException {
-        Path baseSearchPath = Paths.get(System.getProperty("java.home")).resolve("lib").toRealPath();
+        Path libPath = Paths.get(System.getProperty("java.home")).resolve("lib");
+        Path baseSearchPath;
+        try {
+            baseSearchPath = libPath.toRealPath();
+        } catch (AccessDeniedException e) {
+            baseSearchPath = libPath.toAbsolutePath().normalize();
+        }
         Path staticLibPath = baseSearchPath.resolve("static");
         Platform platform = ImageSingletons.lookup(Platform.class);
         Path platformDependentPath = staticLibPath.resolve((platform.getOS() + "-" + platform.getArchitecture()).toLowerCase(Locale.ROOT));

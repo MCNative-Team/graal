@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 PLUGIN = os.path.dirname(os.path.realpath(__file__))
@@ -228,6 +229,164 @@ def make_temp_dir(prefix):
     raise FileExistsError(f'no free temporary directory name in {parent}')
 
 
+def raw_launch(executable):
+    import ctypes
+    from ctypes import wintypes
+
+    class StartupInfo(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('reserved', wintypes.LPWSTR), ('desktop', wintypes.LPWSTR), ('title', wintypes.LPWSTR),
+                    ('x', wintypes.DWORD), ('y', wintypes.DWORD), ('width', wintypes.DWORD), ('height', wintypes.DWORD),
+                    ('x_chars', wintypes.DWORD), ('y_chars', wintypes.DWORD), ('fill', wintypes.DWORD), ('flags', wintypes.DWORD),
+                    ('show', wintypes.WORD), ('reserved2_size', wintypes.WORD), ('reserved2', ctypes.c_void_p),
+                    ('stdin', wintypes.HANDLE), ('stdout', wintypes.HANDLE), ('stderr', wintypes.HANDLE)]
+
+    class ProcessInformation(ctypes.Structure):
+        _fields_ = [('process', wintypes.HANDLE), ('thread', wintypes.HANDLE), ('pid', wintypes.DWORD), ('tid', wintypes.DWORD)]
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateProcessW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD,
+                                        ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(StartupInfo), ctypes.POINTER(ProcessInformation)]
+    startup = StartupInfo()
+    startup.cb = ctypes.sizeof(startup)
+    info = ProcessInformation()
+    line = ctypes.create_unicode_buffer(f'"{executable}"')
+    if kernel32.CreateProcessW(executable, line, None, None, False, 0x4 | 0x08000000, None, None, ctypes.byref(startup), ctypes.byref(info)):
+        kernel32.TerminateProcess(info.process, 0)
+        kernel32.CloseHandle(info.thread)
+        kernel32.CloseHandle(info.process)
+        print('native-image-crema: CreateProcessW called directly starts the builder', file=sys.stderr)
+    else:
+        print(f'native-image-crema: CreateProcessW called directly fails with error {ctypes.get_last_error()}', file=sys.stderr)
+
+
+def memory_status():
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32), ('total_physical', ctypes.c_uint64), ('available_physical', ctypes.c_uint64),
+                    ('total_commit', ctypes.c_uint64), ('available_commit', ctypes.c_uint64), ('total_virtual', ctypes.c_uint64),
+                    ('available_virtual', ctypes.c_uint64), ('available_extended_virtual', ctypes.c_uint64)]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        print(f'native-image-crema: GlobalMemoryStatusEx failed ({ctypes.GetLastError()})', file=sys.stderr)
+        return
+    mb = 1 << 20
+
+    class Limits(ctypes.Structure):
+        _fields_ = [('per_process_time', ctypes.c_int64), ('per_job_time', ctypes.c_int64), ('flags', ctypes.c_uint32),
+                    ('minimum_working_set', ctypes.c_size_t), ('maximum_working_set', ctypes.c_size_t), ('active_processes', ctypes.c_uint32),
+                    ('affinity', ctypes.c_size_t), ('priority_class', ctypes.c_uint32), ('scheduling_class', ctypes.c_uint32),
+                    ('io', ctypes.c_uint64 * 6), ('process_memory', ctypes.c_size_t), ('job_memory', ctypes.c_size_t),
+                    ('peak_process_memory', ctypes.c_size_t), ('peak_job_memory', ctypes.c_size_t)]
+
+    limits = Limits()
+    if ctypes.windll.kernel32.QueryInformationJobObject(None, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
+        print(f'native-image-crema: job: flags {limits.flags:#x}, process memory limit {limits.process_memory // mb} MB, job memory limit {limits.job_memory // mb} MB, '
+              f'peak process {limits.peak_process_memory // mb} MB, peak job {limits.peak_job_memory // mb} MB, active processes {limits.active_processes}', file=sys.stderr)
+    else:
+        print(f'native-image-crema: no job limits ({ctypes.GetLastError()})', file=sys.stderr)
+
+    class Quota(ctypes.Structure):
+        _fields_ = [('paged_pool', ctypes.c_size_t), ('non_paged_pool', ctypes.c_size_t), ('minimum_working_set', ctypes.c_size_t),
+                    ('maximum_working_set', ctypes.c_size_t), ('pagefile', ctypes.c_size_t), ('time', ctypes.c_int64)]
+
+    quota = Quota()
+    result = ctypes.windll.ntdll.NtQueryInformationProcess(ctypes.c_void_p(-1), 1, ctypes.byref(quota), ctypes.sizeof(quota), None)
+    if result == 0:
+        print(f'native-image-crema: quota: pagefile limit {quota.pagefile // mb} MB, working set {quota.minimum_working_set // mb}-{quota.maximum_working_set // mb} MB, '
+              f'paged pool {quota.paged_pool // mb} MB', file=sys.stderr)
+    else:
+        print(f'native-image-crema: no quota limits ({result & 0xffffffff:#x})', file=sys.stderr)
+    print(f'native-image-crema: memory: physical {status.available_physical // mb} of {status.total_physical // mb} MB available, '
+          f'commit {status.available_commit // mb} of {status.total_commit // mb} MB available, load {status.load}%', file=sys.stderr)
+
+
+def launch_diagnostics(command):
+    if not WINDOWS:
+        return
+    suspended = 0x4
+    environment = sum(len(k) + len(v) + 2 for k, v in os.environ.items())
+    print(f'native-image-crema: the builder did not start: {len(command)} arguments, {len(subprocess.list2cmdline(command))} characters, '
+          f'environment of {len(os.environ)} variables and {environment} characters', file=sys.stderr)
+    print('native-image-crema: command: ' + subprocess.list2cmdline(command), file=sys.stderr)
+    for count in range(1, len(command) + 1):
+        try:
+            process = subprocess.Popen(command[:count], creationflags=suspended)
+        except OSError as e:
+            print(f'native-image-crema: starting with the first {count} arguments fails ({e}); argument {count} is {command[count - 1]!r}', file=sys.stderr)
+            break
+        process.kill()
+        process.wait()
+    else:
+        print('native-image-crema: the whole command starts when suspended', file=sys.stderr)
+    try:
+        memory_status()
+    except Exception as e:
+        print(f'native-image-crema: no memory status ({e})', file=sys.stderr)
+    toolchain = os.path.dirname(PLUGIN)
+    for other in (os.path.join(GRAALVM, 'lib', 'svm', 'bin', 'native-image.exe'), sys.executable,
+                  os.path.join(toolchain, 'cc', 'bin', 'cl.exe'), os.path.join(toolchain, 'cc', 'bin', 'lld-link.exe')):
+        if not os.path.isfile(other):
+            continue
+        size = os.path.getsize(other) >> 20
+        try:
+            process = subprocess.Popen([other], creationflags=suspended, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            print(f'native-image-crema: {other} ({size} MB) fails too ({e})', file=sys.stderr)
+            continue
+        process.kill()
+        process.wait()
+        print(f'native-image-crema: {other} ({size} MB) starts', file=sys.stderr)
+    probe = ('import ctypes\n'
+             'class S(ctypes.Structure): _fields_ = [("l", ctypes.c_uint32), ("m", ctypes.c_uint32)] + [(n, ctypes.c_uint64) for n in "abcdefg"]\n'
+             's = S(); s.l = ctypes.sizeof(s); ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))\n'
+             'print(f"physical {s.b >> 20} of {s.a >> 20} MB available, commit {s.d >> 20} of {s.c >> 20} MB available")\n')
+    try:
+        seen = subprocess.run([sys.executable, '-I', '-c', probe], capture_output=True, text=True, timeout=60)
+        print(f'native-image-crema: a child Python sees: {(seen.stdout or seen.stderr).strip()}', file=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'native-image-crema: no child Python memory view ({e})', file=sys.stderr)
+    try:
+        raw_launch(command[0])
+    except Exception as e:
+        print(f'native-image-crema: no direct CreateProcessW test ({e})', file=sys.stderr)
+    copy = os.path.join(tempfile.gettempdir(), 'tnbuilder-copy-' + secrets.token_hex(4) + '.exe')
+    try:
+        shutil.copyfile(command[0], copy)
+        process = subprocess.Popen([copy], creationflags=suspended)
+    except OSError as e:
+        print(f'native-image-crema: a copy of the builder in {os.path.dirname(copy)} fails too ({e})', file=sys.stderr)
+    else:
+        process.kill()
+        process.wait()
+        print(f'native-image-crema: a copy of the builder in {os.path.dirname(copy)} starts', file=sys.stderr)
+    finally:
+        try:
+            os.remove(copy)
+        except OSError:
+            pass
+    time.sleep(5)
+    try:
+        process = subprocess.Popen(command[:1], creationflags=suspended)
+    except OSError as e:
+        print(f'native-image-crema: 5 seconds later the builder still fails ({e})', file=sys.stderr)
+    else:
+        process.kill()
+        process.wait()
+        print('native-image-crema: 5 seconds later the builder starts', file=sys.stderr)
+    minimal = {k: os.environ[k] for k in ('SYSTEMROOT', 'PATH', 'TEMP', 'TMP') if k in os.environ}
+    try:
+        process = subprocess.Popen(command, creationflags=suspended, env=minimal)
+    except OSError as e:
+        print(f'native-image-crema: with a minimal environment it fails too ({e})', file=sys.stderr)
+    else:
+        process.kill()
+        process.wait()
+        print('native-image-crema: with a minimal environment it starts', file=sys.stderr)
+
+
 def main():
     global GRAALVM
     with open(os.path.join(PLUGIN, 'graalvm.txt')) as f:
@@ -265,7 +424,11 @@ def main():
         write_nul_separated(properties_file, [f'{k}={v}' for k, v in paths.items()])
         write_nul_separated(arguments_file, arguments)
         command += ['-Dtncrema.properties=' + properties_file, '--image-args-file=' + arguments_file]
-        code = subprocess.run(command, check=False).returncode
+        try:
+            code = subprocess.run(command, check=False).returncode
+        except OSError:
+            launch_diagnostics(command)
+            raise
         sys.exit(code if code >= 0 else 128 - code)
     except KeyboardInterrupt:
         sys.exit(130)
