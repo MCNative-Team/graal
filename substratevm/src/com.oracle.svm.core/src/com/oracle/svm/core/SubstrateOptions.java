@@ -1834,6 +1834,10 @@ public class SubstrateOptions {
     @Option(help = "Include JNI metadata for preserved types.")//
     public static final HostedOptionKey<Boolean> PreserveIncludesJNI = new HostedOptionKey<>(true);
 
+    @Option(help = "Emit the image heap section of a PE/COFF image without write access, so that loading the image does not commit memory for it. " +
+                    "Isolates always map or copy the image heap, so the loaded section is only read. Not supported for layered images.")//
+    public static final HostedOptionKey<Boolean> ReadOnlyImageHeapSection = new HostedOptionKey<>(false);
+
     @Option(help = "Include the array types of preserved types up to this dimension. With runtime class loading, other array types are created at run time when they are needed.")//
     public static final HostedOptionKey<Integer> PreserveArrayDimensions = new HostedOptionKey<>(2);
 

@@ -579,8 +579,12 @@ public abstract class NativeImage extends AbstractImage {
                             ByteFormattingUtil.bytesToHuman(imageHeapSize),
                             ByteFormattingUtil.bytesToHuman(Integer.MAX_VALUE));
             ProgbitsSectionImpl heapSectionImpl = new BasicProgbitsSectionImpl(heapSectionBuffer.getBackingArray());
+            boolean readOnlyHeapSection = SubstrateOptions.ReadOnlyImageHeapSection.getValue();
+            if (readOnlyHeapSection && (objectFile.getFormat() != ObjectFile.Format.PECOFF || ImageLayerBuildingSupport.buildingImageLayer())) {
+                throw UserError.abort("%s is only supported for PE/COFF images that are not layered.", SubstrateOptionsParser.commandArgument(SubstrateOptions.ReadOnlyImageHeapSection, "+"));
+            }
             // Note: On isolate startup the read only part of the heap will be set up as such.
-            heapSection = objectFile.newProgbitsSection(SectionName.SVM_HEAP.getFormatDependentName(objectFile.getFormat()), pageSize, true, false, heapSectionImpl);
+            heapSection = objectFile.newProgbitsSection(SectionName.SVM_HEAP.getFormatDependentName(objectFile.getFormat()), pageSize, !readOnlyHeapSection, false, heapSectionImpl);
             objectFile.createDefinedSymbol(heapSection.getName(), heapSection, 0, 0, false, false, false);
 
             long sectionOffsetOfARelocatablePointer = writer.writeHeap(debug, heapSectionBuffer);
