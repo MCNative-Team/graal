@@ -222,7 +222,7 @@ jobs:
         working-directory: substratevm
         run: |
           $env:TN_OUTER_JAVA_HOME = $env:JAVA_HOME
-          python terminus-spike\shade\build_native.py $env:W -Os --gc=G1 "-H:CLibraryPath=$env:W\g1lib" -J-Xmx12g
+          python terminus-spike\shade\build_native.py $env:W -Os -H:+ReadOnlyImageHeapSection --gc=G1 "-H:CLibraryPath=$env:W\g1lib" -J-Xmx12g
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package plug-in
