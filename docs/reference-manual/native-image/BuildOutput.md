@@ -264,6 +264,7 @@ Some libraries and frameworks are better prepared for Native Image than others, 
 
 #### <a name="glossary-image-heap"></a>Image Heap
 The heap contains reachable objects such as static application data, metadata, and `byte[]` for different purposes (see below).
+If you compress the image heap with `-H:+CompressImageHeap`, the build output shows the compressed size, followed by the uncompressed size.
 
 ##### <a name="glossary-general-heap-data"></a>General Heap Data Stored in `byte[]`
 The total size of all `byte[]` objects that are neither used for `java.lang.String`, nor [code metadata](#glossary-code-metadata), nor [reflection metadata](#glossary-reflection-metadata), nor [graph encodings](#glossary-graph-encodings).

@@ -171,6 +171,9 @@ public abstract class AbstractImage {
 
     public abstract long getImageHeapSize();
 
+    /** Like {@link #getImageHeapSize()}, but after compression (if enabled). */
+    public abstract long getImageHeapSizeInFile();
+
     public abstract long getCodeSize();
 
     public abstract ObjectFile getObjectFile();
