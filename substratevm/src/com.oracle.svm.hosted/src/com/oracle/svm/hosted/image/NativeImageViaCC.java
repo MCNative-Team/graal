@@ -48,6 +48,7 @@ import com.oracle.svm.core.LinkerInvocation;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.image.ImageHeapLayoutInfo;
 import com.oracle.svm.core.util.InterruptImageBuilding;
+import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.DeadlockWatchdog;
 import com.oracle.svm.hosted.FeatureImpl.BeforeImageWriteAccessImpl;
 import com.oracle.svm.hosted.NativeImageOptions;
@@ -112,6 +113,11 @@ public abstract class NativeImageViaCC extends NativeImage {
                 inv = fn.apply(inv);
             }
 
+            if (NativeImageOptions.deferLinking()) {
+                writeLinkerCommand(inv);
+                return null;
+            }
+
             try {
                 List<String> cmd = inv.getCommand();
                 runLinkerCommand(imageName, inv, cmd, imageKind);
@@ -125,6 +131,19 @@ public abstract class NativeImageViaCC extends NativeImage {
             }
 
             return inv;
+        }
+    }
+
+    private static void writeLinkerCommand(LinkerInvocation inv) {
+        Path file = Path.of(NativeImageOptions.LinkerCommandFile.getValue()).toAbsolutePath();
+        List<String> lines = new ArrayList<>();
+        lines.add(inv.getTempDirectory().toAbsolutePath().toString());
+        lines.addAll(inv.getCommand());
+        try {
+            Files.createDirectories(file.getParent());
+            Files.write(file, lines);
+        } catch (IOException e) {
+            throw UserError.abort(e, "Could not write the linker command to %s", file);
         }
     }
 

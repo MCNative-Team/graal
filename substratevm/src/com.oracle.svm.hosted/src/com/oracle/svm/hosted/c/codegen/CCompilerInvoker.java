@@ -585,6 +585,27 @@ public abstract class CCompilerInvoker {
         return basename;
     }
 
+    public static List<String> createCompilerCommandWithoutProbe(List<String> options, Path target, Path... input) {
+        boolean windows = Platform.includedIn(Platform.WINDOWS.class);
+        String compilerPath = SubstrateOptions.CCompilerPath.getValue();
+        List<String> command = new ArrayList<>();
+        command.add(compilerPath != null ? compilerPath : (windows ? "cl" : "cc"));
+        command.addAll(SubstrateOptions.CCompilerOption.getValue().values());
+        command.addAll(options);
+        if (target != null) {
+            if (windows) {
+                command.add("/Fe" + target);
+            } else {
+                command.add("-o");
+                command.add(target.toString());
+            }
+        }
+        for (Path elem : input) {
+            command.add(elem.toString());
+        }
+        return command;
+    }
+
     public List<String> createCompilerCommand(List<String> options, Path target, Path... input) {
         return createCompilerCommand(compilerInfo.compilerPath, options, target, input);
     }
