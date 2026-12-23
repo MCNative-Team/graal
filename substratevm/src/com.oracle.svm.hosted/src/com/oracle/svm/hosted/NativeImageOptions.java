@@ -263,6 +263,14 @@ public class NativeImageOptions {
     @Option(help = "Exit after writing relocatable file")//
     public static final HostedOptionKey<Boolean> ExitAfterRelocatableImageWrite = new HostedOptionKey<>(false);
 
+    @Option(help = "Write the command that links the image to this file instead of running it. The first line is the directory to run the command in, " +
+                    "each further line is one argument. Combined with -H:+UseCAPCache, the image builder starts no C compiler.")//
+    public static final HostedOptionKey<String> LinkerCommandFile = new HostedOptionKey<>("");
+
+    public static boolean deferLinking() {
+        return !LinkerCommandFile.getValue().isEmpty();
+    }
+
     @Option(help = "Throw unsafe operation offset errors.")//
     public static final HostedOptionKey<Boolean> ThrowUnsafeOffsetErrors = new HostedOptionKey<>(true);
 

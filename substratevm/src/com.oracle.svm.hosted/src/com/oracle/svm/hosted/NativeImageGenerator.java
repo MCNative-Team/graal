@@ -864,7 +864,7 @@ public class NativeImageGenerator {
                  */
                 Path tmpDir = ImageSingletons.lookup(TemporaryBuildDirectoryProvider.class).getTemporaryBuildDirectory();
                 LinkerInvocation inv = image.write(debug, generatedFiles(HostedOptionValues.singleton().get()), tmpDir, imageName, beforeConfig);
-                if (NativeImageOptions.ExitAfterRelocatableImageWrite.getValue()) {
+                if (NativeImageOptions.ExitAfterRelocatableImageWrite.getValue() || NativeImageOptions.deferLinking()) {
                     if (ImageSingletons.contains(HostedHeapDumpHandler.class)) {
                         HostedHeapDumpHandler.singleton().dumpAfterImageWrite();
                     }
@@ -1262,7 +1262,7 @@ public class NativeImageGenerator {
                 });
 
                 boolean withoutCompilerInvoker = CAnnotationProcessorCache.Options.ExitAfterQueryCodeGeneration.getValue() ||
-                                (NativeImageOptions.ExitAfterRelocatableImageWrite.getValue() && CAnnotationProcessorCache.Options.UseCAPCache.getValue());
+                                ((NativeImageOptions.ExitAfterRelocatableImageWrite.getValue() || NativeImageOptions.deferLinking()) && CAnnotationProcessorCache.Options.UseCAPCache.getValue());
 
                 if (!withoutCompilerInvoker) {
                     CCompilerInvoker compilerInvoker;

@@ -212,6 +212,9 @@ public abstract class CCLinkerInvocation implements LinkerInvocation {
         Path[] inputPaths = inputFilenames.stream()
                         .map(path -> path.startsWith(tempDirectory) ? tempDirectory.relativize(path) : path)
                         .toArray(Path[]::new);
+        if (!ImageSingletons.contains(CCompilerInvoker.class)) {
+            return CCompilerInvoker.createCompilerCommandWithoutProbe(options, outputFile, inputPaths);
+        }
         return ImageSingletons.lookup(CCompilerInvoker.class).createCompilerCommand(options, outputFile, inputPaths);
     }
 
