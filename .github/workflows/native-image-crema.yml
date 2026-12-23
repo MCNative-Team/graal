@@ -92,7 +92,7 @@ jobs:
 
       - name: Compile native builder
         working-directory: substratevm
-        run: TN_OUTER_JAVA_HOME=$JAVA_HOME terminus-spike/shade/build-native.sh $W -O2 --gc=G1 -H:CLibraryPath=$W/g1lib -J-Xmx12g
+        run: TN_OUTER_JAVA_HOME=$JAVA_HOME terminus-spike/shade/build-native.sh $W -H:+CompressImageHeap -Os --gc=G1 -H:CLibraryPath=$W/g1lib -J-Xmx12g
 
       - name: Package plug-in
         working-directory: substratevm
