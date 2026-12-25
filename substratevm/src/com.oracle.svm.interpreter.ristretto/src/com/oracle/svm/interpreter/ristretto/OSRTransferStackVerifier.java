@@ -63,8 +63,10 @@ public final class OSRTransferStackVerifier {
         /*
          * The backends emit the leave stub's dynamic OSR call directly in the assembler. The
          * installed OSR frame and outgoing ABI area have separate runtime stack accounting.
+         *
+         * Only the call targets are read: debug information may already have been released.
          */
-        for (var infopoint : result.getInfopoints()) {
+        for (var infopoint : result.getInfopointsForCodeEmission()) {
             if (!(infopoint instanceof Call call)) {
                 continue;
             }
