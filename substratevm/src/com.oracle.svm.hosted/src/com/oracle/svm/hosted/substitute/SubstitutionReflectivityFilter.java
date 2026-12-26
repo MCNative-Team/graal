@@ -44,6 +44,7 @@ import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.graal.pointsto.meta.AnalysisUniverse;
 import com.oracle.svm.core.annotate.Delete;
+import com.oracle.svm.core.annotate.Inject;
 import com.oracle.svm.core.annotate.InjectAccessors;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
@@ -173,6 +174,9 @@ public class SubstitutionReflectivityFilter implements InternalFeature {
             if (GuestAnnotationAccess.isAnnotationPresent(aField, Delete.class) || GuestAnnotationAccess.isAnnotationPresent(aField, InjectAccessors.class)) {
                 return true; // accesses would fail at runtime
             }
+            if (GuestAnnotationAccess.isAnnotationPresent(aField, Inject.class)) {
+                return true; // not a field of the original class, so it must not be visible to the application
+            }
             if (GuestAnnotationAccess.isAnnotationPresent(aField, UnknownObjectField.class) || GuestAnnotationAccess.isAnnotationPresent(aField, UnknownPrimitiveField.class)) {
                 return true; // reflective accesses to unknown fields break the image build
             }
@@ -258,6 +262,9 @@ public class SubstitutionReflectivityFilter implements InternalFeature {
             }
             if (GuestAnnotationAccess.isAnnotationPresent(analysisField, Delete.class) || GuestAnnotationAccess.isAnnotationPresent(analysisField, InjectAccessors.class)) {
                 return null; // accesses would fail at runtime
+            }
+            if (GuestAnnotationAccess.isAnnotationPresent(analysisField, Inject.class)) {
+                return null; // not a field of the original class, so it must not be visible to the application
             }
             if (GuestAnnotationAccess.isAnnotationPresent(analysisField, UnknownObjectField.class) || GuestAnnotationAccess.isAnnotationPresent(analysisField, UnknownPrimitiveField.class)) {
                 return null; // reflective accesses to unknown fields break the image build
