@@ -82,6 +82,11 @@ public final class RistrettoConstantPool implements ConstantPool {
         return new RistrettoConstantPool(compilerMethod);
     }
 
+    /** Returns whether this wrapper exposes the given interpreter constant pool. */
+    boolean wraps(InterpreterConstantPool pool) {
+        return interpreterConstantPool == pool;
+    }
+
     @Override
     public int length() {
         return interpreterConstantPool.length();

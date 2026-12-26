@@ -98,12 +98,16 @@ public final class RistrettoMethod extends SubstrateMethod {
     public static final int NO_OSR_COMPILATION_REQUEST = RistrettoOSRBackedgeState.NO_COMPILATION_REQUEST;
 
     private final InterpreterResolvedJavaMethod interpreterMethod;
-    private RistrettoConstantPool ristrettoConstantPool;
+    private volatile RistrettoConstantPool ristrettoConstantPool;
     /**
      * Cached exception handlers for this method. Propagated the first time
      * {@link #getExceptionHandlers()} is called.
      */
-    private volatile ExceptionHandler[] rHandlers;
+    private volatile ExceptionHandlers rHandlers;
+
+    /** Converted handlers with the interpreter handlers they were created from. */
+    private record ExceptionHandlers(ExceptionHandler[] source, ExceptionHandler[] converted) {
+    }
 
     /**
      * Link to the original SubstrateMethod built at image-build time, if it exists. Can be
@@ -192,8 +196,11 @@ public final class RistrettoMethod extends SubstrateMethod {
      * nor the retained-memory cost.
      * Final-field publication makes the arrays and their immutable elements visible before any
      * runtime-compiled code associated with this method can execute.
+     * The table is replaced when the interpreter method's bytecodes are, see {@link #getCode()}.
      */
-    private final InvokeLayoutTable deoptInvokeLayouts;
+    private volatile InvokeLayoutTable deoptInvokeLayouts;
+    /** The bytecodes that {@link #deoptInvokeLayouts} describes. */
+    private volatile byte[] deoptInvokeLayoutsCode;
 
     private static final AtomicIntegerFieldUpdater<RistrettoMethod> COMPILATION_ATTEMPTS_UPDATER = AtomicIntegerFieldUpdater.newUpdater(RistrettoMethod.class, "compilationAttempts");
 
@@ -241,6 +248,7 @@ public final class RistrettoMethod extends SubstrateMethod {
         MethodProfile.BytecodeProfileInfo profileInfo = MethodProfile.inspectBytecodes(code, useDeoptimization);
         this.hasProfiledBytecodes = profileInfo.hasBytecodeProfiles();
         this.deoptInvokeLayouts = useDeoptimization ? createDeoptInvokeLayouts(interpreterMethod, code, profileInfo.invokeCount()) : NO_INVOKE_LAYOUTS;
+        this.deoptInvokeLayoutsCode = code;
         this.declaringClass = RistrettoType.getOrCreate(interpreterMethod.getDeclaringClass());
         this.signature = new RistrettoUnresolvedSignature(interpreterMethod.getSignature());
         /*
@@ -1000,7 +1008,20 @@ public final class RistrettoMethod extends SubstrateMethod {
 
     @Override
     public byte[] getCode() {
-        return interpreterMethod.getCode();
+        byte[] code = interpreterMethod.getCode();
+        if (RistrettoOptions.useDeoptimization() && code != deoptInvokeLayoutsCode) {
+            updateDeoptInvokeLayouts(code);
+        }
+        return code;
+    }
+
+    /** Recomputes the layouts after the interpreter method's bytecodes were replaced. */
+    private synchronized void updateDeoptInvokeLayouts(byte[] code) {
+        if (code != deoptInvokeLayoutsCode) {
+            int invokeCount = MethodProfile.inspectBytecodes(code, true).invokeCount();
+            deoptInvokeLayouts = createDeoptInvokeLayouts(interpreterMethod, code, invokeCount);
+            deoptInvokeLayoutsCode = code;
+        }
     }
 
     @Override
@@ -1020,10 +1041,17 @@ public final class RistrettoMethod extends SubstrateMethod {
 
     @Override
     public ConstantPool getConstantPool() {
-        if (ristrettoConstantPool == null) {
-            ristrettoConstantPool = RistrettoConstantPool.create(this);
+        /*
+         * The interpreter method's bytecodes and constant pool can be replaced together, see
+         * InterpreterResolvedJavaMethod.installClassFileCode. getCode() always returns the current
+         * bytecodes, so a wrapper of the previous pool must not be reused for them.
+         */
+        RistrettoConstantPool pool = ristrettoConstantPool;
+        if (pool == null || !pool.wraps(interpreterMethod.getConstantPool())) {
+            pool = RistrettoConstantPool.create(this);
+            ristrettoConstantPool = pool;
         }
-        return ristrettoConstantPool;
+        return pool;
     }
 
     @Override
@@ -1043,10 +1071,13 @@ public final class RistrettoMethod extends SubstrateMethod {
 
     @Override
     public ExceptionHandler[] getExceptionHandlers() {
-        if (rHandlers == null) {
+        /* Handlers contain constant pool indexes, so they are replaced with the bytecodes. */
+        ExceptionHandler[] iHandlers = interpreterMethod.getExceptionHandlers();
+        ExceptionHandlers result = rHandlers;
+        if (result == null || result.source != iHandlers) {
             synchronized (this) {
-                if (rHandlers == null) {
-                    ExceptionHandler[] iHandlers = interpreterMethod.getExceptionHandlers();
+                result = rHandlers;
+                if (result == null || result.source != iHandlers) {
                     ExceptionHandler[] effectiveRHandlers = new ExceptionHandler[iHandlers.length];
                     for (int i = 0; i < iHandlers.length; i++) {
                         final ExceptionHandler iHandler = iHandlers[i];
@@ -1060,11 +1091,12 @@ public final class RistrettoMethod extends SubstrateMethod {
                             effectiveRHandlers[i] = iHandler;
                         }
                     }
-                    rHandlers = effectiveRHandlers;
+                    result = new ExceptionHandlers(iHandlers, effectiveRHandlers);
+                    rHandlers = result;
                 }
             }
         }
-        return rHandlers;
+        return result.converted;
     }
 
     @Override

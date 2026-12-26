@@ -143,6 +143,15 @@ public final class RuntimeInterpreterConstantPool extends InterpreterConstantPoo
     }
 
     @Override
+    public Object lookupConstant(int cpi, boolean resolve) {
+        if (tagAt(cpi) == ConstantPool.Tag.CLASS) {
+            /* A class that is not loaded, or failed to load, is reported as an unresolved type. */
+            return lookupType(cpi, Bytecodes.LDC);
+        }
+        return super.lookupConstant(cpi, resolve);
+    }
+
+    @Override
     public JavaMethod lookupMethod(int cpi, int opcode, ResolvedJavaMethod caller) {
         if (opcode == Bytecodes.INVOKEDYNAMIC) {
             SuccessfulCallSiteLink link = linkInvokeDynamicForCompiler(cpi, caller);
