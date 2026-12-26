@@ -126,8 +126,31 @@ def application_path(value, tmp):
     return os.pathsep.join(result)
 
 
+def dropped_modules(tokens):
+    """Jars of modules that the application needs and that only the GraalVM's builder module path has.
+
+    The driver does not add a module such as org.graalvm.jniutils (ForceOnModulePath in its
+    native-image.properties) to -imagecp or -imagemp if the builder module path already has it. The
+    plug-in has its own builder module path, so the application must get the module instead."""
+    end = next((i for i, t in enumerate(tokens) if t in ('--module', '-m')), len(tokens))
+    path, added = [], set()
+    for i, t in enumerate(tokens[:end]):
+        if t in ('--module-path', '-p'):
+            path += [p for p in tokens[i + 1].split(os.pathsep) if p]
+        elif t.startswith('-Dsvm.modulesupport.addedModules='):
+            added.update(t.split('=', 1)[1].split(','))
+    if not added:
+        return []
+    present = {m for m in map(module_name, jars('jars')) if m}
+    if '-imagemp' in tokens:
+        present.update(relocate(m) for m in map(module_name, tokens[tokens.index('-imagemp') + 1].split(os.pathsep)) if m)
+    wanted = {m for m in added if relocate(m) not in present}
+    return [p for p in path if module_name(p) in wanted]
+
+
 def builder_command(tokens, tmp):
     properties, heap, arguments, i = [], [], [], 1
+    dropped = dropped_modules(tokens)
     while i < len(tokens):
         t = tokens[i]
         if t in ('--module', '-m'):
@@ -155,7 +178,10 @@ def builder_command(tokens, tmp):
             i += 2
             continue
         if t in ('-imagecp', '-imagemp'):
-            value = application_path(tokens[i + 1], os.path.join(tmp, t[1:]))
+            entries = tokens[i + 1]
+            if t == '-imagemp':
+                entries = os.pathsep.join([entries] + dropped)
+            value = application_path(entries, os.path.join(tmp, t[1:]))
             application += value.split(os.pathsep)
             arguments += [t, value]
             i += 2
