@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import com.oracle.svm.espresso.classfile.attributes.ConstantValueAttribute;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
@@ -436,6 +437,9 @@ final class ClassFileAnnotations implements InterpreterAnnotated.AnnotationsSour
         if (!field.isStatic()) {
             return null;
         }
+        if (field instanceof com.oracle.svm.interpreter.metadata.CremaResolvedJavaFieldImpl loaded) {
+            return runtimeLoadedConstantValue(loaded);
+        }
         ClassInfo info = classInfo(holder);
         Map<String, byte[]> attributes = info == null ? null : info.memberAttributes.get("f" + field.getName() + field.getType().getName());
         byte[] attribute = attributes == null ? null : attributes.get("ConstantValue");
@@ -453,6 +457,27 @@ final class ClassFileAnnotations implements InterpreterAnnotated.AnnotationsSour
             case Short -> JavaConstant.forShort((short) c.asInt());
             case Char -> JavaConstant.forChar((char) c.asInt());
             default -> c;
+        };
+    }
+
+    private JavaConstant runtimeLoadedConstantValue(com.oracle.svm.interpreter.metadata.CremaResolvedJavaFieldImpl field) {
+        ConstantValueAttribute attribute = field.getAttribute(ConstantValueAttribute.NAME, ConstantValueAttribute.class);
+        if (attribute == null) {
+            return null;
+        }
+        var pool = field.getDeclaringClass().getConstantPool();
+        int index = attribute.getConstantValueIndex();
+        return switch (field.getJavaKind()) {
+            case Boolean -> JavaConstant.forBoolean(pool.intAt(index) != 0);
+            case Byte -> JavaConstant.forByte((byte) pool.intAt(index));
+            case Short -> JavaConstant.forShort((short) pool.intAt(index));
+            case Char -> JavaConstant.forChar((char) pool.intAt(index));
+            case Int -> JavaConstant.forInt(pool.intAt(index));
+            case Float -> JavaConstant.forFloat(pool.floatAt(index));
+            case Long -> JavaConstant.forLong(pool.longAt(index));
+            case Double -> JavaConstant.forDouble(pool.doubleAt(index));
+            case Object -> snippetReflection.forObject(pool.resolveStringAt(index));
+            default -> null;
         };
     }
 
