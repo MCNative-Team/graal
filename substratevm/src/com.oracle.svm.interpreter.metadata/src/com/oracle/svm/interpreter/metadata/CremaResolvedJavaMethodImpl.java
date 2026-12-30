@@ -152,6 +152,11 @@ public class CremaResolvedJavaMethodImpl extends InterpreterResolvedJavaMethod i
     }
 
     @Override
+    public byte[] getCode() {
+        return getDeclaringClass().isLinked() ? super.getCode() : null;
+    }
+
+    @Override
     public CodeAttribute getCodeAttribute() {
         return getAttribute(CodeAttribute.NAME, CodeAttribute.class);
     }

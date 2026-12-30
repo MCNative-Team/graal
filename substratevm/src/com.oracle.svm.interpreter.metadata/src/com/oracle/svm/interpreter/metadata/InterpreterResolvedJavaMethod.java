@@ -671,7 +671,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
     }
 
     @Override
-    public final byte[] getCode() {
+    public byte[] getCode() {
         if (interpretedCode == null) {
             return null;
         }

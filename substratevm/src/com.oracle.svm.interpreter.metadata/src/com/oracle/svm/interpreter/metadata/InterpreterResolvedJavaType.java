@@ -423,6 +423,9 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
     @Override
     public final ResolvedJavaMethod resolveMethod(ResolvedJavaMethod method, ResolvedJavaType callerType) {
         if (method instanceof InterpreterResolvedJavaMethod interpreterMethod) {
+            if (this instanceof CremaResolvedObjectType && !isLinked() && !isResolvedWithoutLinking(method)) {
+                return null;
+            }
             InterpreterResolvedJavaMethod result = resolveMethod(interpreterMethod);
             if ((result == null || !isDeclared(result)) && clazz != null) {
                 result = resolveMethodInHierarchy(interpreterMethod);
@@ -430,6 +433,10 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
             return result;
         }
         return null;
+    }
+
+    private boolean isResolvedWithoutLinking(ResolvedJavaMethod method) {
+        return method.isConstructor() || (method.isConcrete() && method.isPublic() && method.getDeclaringClass().equals(this));
     }
 
     private static boolean isDeclared(InterpreterResolvedJavaMethod method) {
