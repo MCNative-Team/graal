@@ -1872,7 +1872,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             }
 
             JavaKind invokeReturnKind = methodScope.invokeData.invoke.asNode().getStackKind();
-            FrameState outerState = stateAtReturn.duplicateModified(graph, methodScope.invokeData.invoke.bci(), FrameState.StackState.of(true, stateAtReturn.rethrowException()), invokeReturnKind,
+            FrameState outerState = stateAtReturn.duplicateModified(graph, methodScope.invokeData.invoke.bci(), FrameState.StackState.AfterPop, invokeReturnKind,
                             null, null, null);
 
             /*
