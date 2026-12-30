@@ -34,7 +34,6 @@ import java.lang.reflect.RecordComponent;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 import com.oracle.svm.shared.util.SubstrateUtil;
-import com.oracle.svm.shared.util.VMError;
 
 public final class ReflectionObjectFactory {
     public static final int FIELD_OFFSET_NONE = 0;
@@ -97,9 +96,10 @@ public final class ReflectionObjectFactory {
         rc.type = type;
         rc.signature = signature;
         try {
-            rc.accessor = declaringClass.getDeclaredMethod(name);
+            Method accessor = declaringClass.getDeclaredMethod(name);
+            rc.accessor = accessor.getReturnType() == type ? accessor : null;
         } catch (NoSuchMethodException e) {
-            throw VMError.shouldNotReachHere("Record component accessors should have been registered by the analysis.");
+            rc.accessor = null;
         }
         rc.annotations = annotations;
         rc.typeAnnotations = typeAnnotations;
