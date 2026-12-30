@@ -486,7 +486,7 @@ public class MethodHandleFeature implements InternalFeature {
             } else if (isField) {
                 RuntimeReflection.register(declaringClass.getDeclaredField(name));
             }
-        } catch (NoSuchMethodException | NoSuchFieldException e) {
+        } catch (NoSuchMethodException | NoSuchFieldException | LinkageError e) {
             /* Internal, malformed or illegal member name, we do not need to register it */
         } catch (IllegalAccessException | InvocationTargetException e) {
             throw VMError.shouldNotReachHere(e);
