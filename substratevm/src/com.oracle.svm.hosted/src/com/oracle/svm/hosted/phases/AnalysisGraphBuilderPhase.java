@@ -31,6 +31,7 @@ import java.lang.invoke.WrongMethodTypeException;
 import java.lang.reflect.Member;
 import java.util.List;
 
+import com.oracle.graal.pointsto.constraints.UnresolvedElementException;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.hosted.SVMHost;
 import com.oracle.svm.hosted.bootstrap.BootstrapMethodConfiguration;
@@ -171,7 +172,16 @@ public class AnalysisGraphBuilderPhase extends SharedGraphBuilderPhase {
             if (bootstrapMethod != null && tryNodePluginForDynamicInvocation(bootstrap)) {
                 return;
             }
-            JavaMethod calleeMethod = lookupMethodInPool(cpi, opcode);
+            JavaMethod calleeMethod;
+            try {
+                calleeMethod = lookupMethodInPool(cpi, opcode);
+            } catch (UnresolvedElementException ex) {
+                bootstrapMethodHandler.handleBootstrapException(ex.getCause(), "invoke dynamic");
+                return;
+            } catch (LinkageError ex) {
+                bootstrapMethodHandler.handleBootstrapException(ex, "invoke dynamic");
+                return;
+            }
             /* Let normal linkage report invalid handles, including signature-polymorphic targets. */
             if (bootstrapMethod == null || calleeMethod instanceof ResolvedJavaMethod || BootstrapMethodConfiguration.singleton().isIndyAllowedAtBuildTime(bootstrapMethod)) {
                 super.genInvokeDynamic(cpi, opcode);

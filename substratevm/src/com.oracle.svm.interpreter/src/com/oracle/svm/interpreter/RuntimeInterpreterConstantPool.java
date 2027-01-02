@@ -154,6 +154,7 @@ public final class RuntimeInterpreterConstantPool extends InterpreterConstantPoo
     @Override
     public JavaMethod lookupMethod(int cpi, int opcode, ResolvedJavaMethod caller) {
         if (opcode == Bytecodes.INVOKEDYNAMIC) {
+            LAST_COMPILER_INDY_LINK.remove();
             SuccessfulCallSiteLink link = linkInvokeDynamicForCompiler(cpi, caller);
             LAST_COMPILER_INDY_LINK.set(link == null ? null : new Object[]{cpi, link});
             return link == null ? null : link.getInvoker();
@@ -184,19 +185,18 @@ public final class RuntimeInterpreterConstantPool extends InterpreterConstantPoo
             return null;
         }
         int bci = encodedBci - 1;
-        try {
-            Object entry = resolvedAt(indyCpi, getHolder(), false);
-            if (!(entry instanceof ResolvedInvokeDynamicConstant constant)) {
-                return null;
-            }
-            CallSiteLink link = constant.getCallSiteLink(method, bci);
-            if (link == null) {
-                link = constant.getCallSiteLink(constant.link(this, getHolder().getJavaClass(), method, bci));
-            }
-            return link instanceof SuccessfulCallSiteLink successful ? successful : null;
-        } catch (LinkageError e) {
+        Object entry = resolvedAt(indyCpi, getHolder(), false);
+        if (!(entry instanceof ResolvedInvokeDynamicConstant constant)) {
             return null;
         }
+        CallSiteLink link = constant.getCallSiteLink(method, bci);
+        if (link == null) {
+            link = constant.getCallSiteLink(constant.link(this, getHolder().getJavaClass(), method, bci));
+        }
+        if (link instanceof FailedCallSiteLink failed && failed.getFailure() instanceof LinkageError failure) {
+            throw failure;
+        }
+        return link instanceof SuccessfulCallSiteLink successful ? successful : null;
     }
 
     @Override

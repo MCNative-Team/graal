@@ -475,7 +475,14 @@ final class ConstantExpressionAnalyzer extends AbstractInterpreter<ConstantExpre
         if (opcode != INVOKEDYNAMIC) {
             tryToResolve(constantPool, cpi, opcode);
         }
-        return unwrapIfWrapped(constantPool).lookupMethod(cpi, opcode, getOriginalIfWrapped(caller));
+        try {
+            return unwrapIfWrapped(constantPool).lookupMethod(cpi, opcode, getOriginalIfWrapped(caller));
+        } catch (LinkageError e) {
+            if (opcode == INVOKEDYNAMIC) {
+                return null;
+            }
+            throw e;
+        }
     }
 
     @Override
