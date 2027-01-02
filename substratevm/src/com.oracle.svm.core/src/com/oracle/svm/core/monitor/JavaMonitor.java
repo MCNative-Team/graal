@@ -260,7 +260,7 @@ public final class JavaMonitor extends JavaMonitorQueuedSynchronizer {
             return true;
         }
         // Try one round of spinning before thread state changes, JFR events, etc.
-        return trySpinAcquire(1, 1) == SPIN_SUCCESS;
+        return trySpinAcquire(1, 1) == SPIN_SUCCESS && getState() != DEFLATED;
     }
 
     // see ReentrantLock.Sync.tryRelease()
