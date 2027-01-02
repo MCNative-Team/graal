@@ -30,6 +30,7 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.svm.core.GCRelatedMXBeans;
+import com.oracle.svm.core.jdk.management.SubstrateBufferPoolMXBean;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
@@ -44,7 +45,7 @@ public final class G1RelatedMXBeans extends GCRelatedMXBeans {
         beans.addSingleton(java.lang.management.MemoryMXBean.class, new G1MemoryMXBean());
         /* GR-15504: the following MX beans are not yet implemented for G1. */
         beans.addList(java.lang.management.MemoryPoolMXBean.class, Collections.emptyList());
-        beans.addList(java.lang.management.BufferPoolMXBean.class, Collections.emptyList());
+        beans.addList(java.lang.management.BufferPoolMXBean.class, SubstrateBufferPoolMXBean.createAll());
         beans.addList(com.sun.management.GarbageCollectorMXBean.class, Collections.emptyList());
     }
 }

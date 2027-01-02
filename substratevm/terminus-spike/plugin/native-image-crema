@@ -203,9 +203,13 @@ def builder_command(tokens, tmp):
         properties.remove(p)
         key, value = p[2:].split('=', 1)
         paths[key] = value
-    command = [exe(os.path.join(PLUGIN, 'bin', 'tnbuilder')), *supported(heap), *shlex.split(os.environ.get('NATIVE_IMAGE_CREMA_BUILDER_OPTIONS', '')),
+    command = [exe(os.path.join(PLUGIN, 'bin', 'tnbuilder')), *supported([f'-XX:JITCompilerThreadCount={jit_threads()}', *heap]), *shlex.split(os.environ.get('NATIVE_IMAGE_CREMA_BUILDER_OPTIONS', '')),
                '-Djava.home=' + os.path.join(PLUGIN, 'jdk'), *properties]
     return command, paths, arguments
+
+
+def jit_threads():
+    return max(1, min(8, (os.cpu_count() or 1) // 2))
 
 
 def supported(options):

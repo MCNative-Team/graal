@@ -30,9 +30,12 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.management.BufferPoolMXBean;
 import java.lang.management.ClassLoadingMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.lang.ref.Reference;
+import java.nio.ByteBuffer;
 
 import org.graalvm.nativeimage.ImageInfo;
 import org.junit.BeforeClass;
@@ -55,6 +58,16 @@ public class PlatformMXBeanTest {
         } else {
             assertTrue("HotSpot should report loaded classes", loadedClassCount > 0);
         }
+    }
+
+    @Test
+    public void testDirectBufferPool() {
+        BufferPoolMXBean bean = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class).stream().filter(pool -> pool.getName().equals("direct")).findFirst().orElseThrow();
+        ByteBuffer buffer = ByteBuffer.allocateDirect(1024);
+        assertTrue("Direct buffer should be counted", bean.getCount() >= 1);
+        assertTrue("Direct buffer capacity should be counted", bean.getTotalCapacity() >= 1024);
+        assertTrue("Direct buffer memory should be counted", bean.getMemoryUsed() >= 1024);
+        Reference.reachabilityFence(buffer);
     }
 
     @Test
